@@ -814,7 +814,7 @@ window.labelUpEditor = {
     el.addEventListener('contextmenu', function (e) {
       // 캔버스에서 글을 고치는 중이면 브라우저 메뉴를 살려 둔다(붙여넣기·맞춤법).
       var t = e.target;
-      if (t && t.closest && t.closest('.ed-inline-edit')) return;
+      if (t && t.closest && t.closest('.ed-inline-edit, .ed-table-edit')) return;
       e.preventDefault();
       e.stopPropagation();
     }, true);
@@ -1003,7 +1003,7 @@ window.labelUpEditor = {
     });
     document.addEventListener('contextmenu', function (e) {
       var t = e.target;
-      if (t && t.closest && t.closest('.ed-inline-edit')) return;
+      if (t && t.closest && t.closest('.ed-inline-edit, .ed-table-edit')) return;
       if (t && t.closest && t.closest('.canvas-stage, .ed-ctx, .skia-view')) {
         e.preventDefault();
         e.stopPropagation();

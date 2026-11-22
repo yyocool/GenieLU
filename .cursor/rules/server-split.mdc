@@ -7,7 +7,7 @@ alwaysApply: true
 
 | 구분 | 로컬 | 원격 | URL |
 |------|------|------|-----|
-| **서비스 사이트** | `dev/` | `uptube1@115.41.222.123:/home/uptube1` (`www/`) | http://www.labelup.co.kr |
+| **서비스 사이트** | `dev/` | `root@115.71.237.69:/home/wwwroot/labelup` (`www/`) | http://labelup12.vps.phps.kr (전환 후 www.labelup.co.kr) |
 | **프로젝트관리** | `project/` | `root@115.71.237.145:/home/labelup/project` | http://labelup.gagamkorea.kr/project |
 
 - `dev/` 변경 → **새 PHPS 서버만** 배포 (`dev/scripts/deploy.py`). 기존 서버에 `dev/`를 올리지 않는다.

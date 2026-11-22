@@ -1,0 +1,30 @@
+@using SkiaSharp
+@using SkiaSharp.Views.Blazor
+
+@* 그림판만 따로 둔다. 칸 글 입력처럼 위에 얹는 UI가 바뀌어도 이 캔버스 DOM 은 그대로 둔다. *@
+<div class="canvas-stage__skia" style="@BoxStyle">
+  <SKCanvasView @ref="_view"
+                class="skia-view"
+                IgnorePixelScaling="true"
+                OnPaintSurface="ForwardPaint" />
+</div>
+
+@code {
+    [Parameter] public string BoxStyle { get; set; } = "";
+    [Parameter] public EventCallback<SKPaintSurfaceEventArgs> Paint { get; set; }
+
+    private SKCanvasView? _view;
+    private string _appliedStyle = "\0";
+
+    protected override bool ShouldRender()
+    {
+        if (string.Equals(_appliedStyle, BoxStyle, StringComparison.Ordinal) && _view is not null)
+            return false;
+        _appliedStyle = BoxStyle;
+        return true;
+    }
+
+    public void Invalidate() => _view?.Invalidate();
+
+    private void ForwardPaint(SKPaintSurfaceEventArgs e) => _ = Paint.InvokeAsync(e);
+}

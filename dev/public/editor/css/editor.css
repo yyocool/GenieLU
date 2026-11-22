@@ -711,6 +711,7 @@ html[data-ed-save="off"] .ed-autosave:hover {
 [data-ed-root] .ed-props,
 [data-ed-root] .ed-preview,
 [data-ed-root] .ed-data-panel,
+[data-ed-root] .ed-data-fab,
 [data-ed-root] .ed-vendor-drop,
 [data-ed-root] .ed-corner-fabs,
 [data-ed-root] .ed-import-overlay,
@@ -726,6 +727,7 @@ html[data-ed-save="off"] .ed-autosave:hover {
   [data-ed-root] .ed-props,
   [data-ed-root] .ed-preview,
   [data-ed-root] .ed-data-panel,
+  [data-ed-root] .ed-data-fab,
   [data-ed-root] .ed-vendor-drop,
   [data-ed-root] .ed-corner-fabs,
   [data-ed-root] .ed-import-overlay,
@@ -4127,6 +4129,36 @@ html.lu-layer-applying [data-ed-props-panel] .ed-props__inner {
 }
 .ed-data-panel__help:hover { background: var(--ed-primary-soft, #fbeff3); }
 .ed-data-panel__bar span { color: var(--muted); flex: 1; }
+.ed-data-fab {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 89;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 16px 0 12px;
+  border: 1px solid #e8d4db;
+  border-radius: 999px;
+  background: #fff;
+  color: var(--burgundy);
+  box-shadow: 0 8px 22px rgba(46, 42, 39, 0.14), 0 2px 6px rgba(123, 40, 64, 0.08);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.ed-data-fab:hover {
+  border-color: var(--burgundy);
+  transform: translateY(-1px);
+  box-shadow: 0 12px 28px rgba(123, 40, 64, 0.18), 0 4px 10px rgba(46, 42, 39, 0.1);
+}
+.ed-data-fab svg {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+}
 /* 표는 제목줄을 뺀 나머지를 다 쓴다. 판넬 높이가 자라면 보이는 행도 같이 늘어난다. */
 .ed-data-panel__table-wrap { overflow: auto; flex: 1; min-height: 0; }
 .ed-data-colhead { display: grid; gap: 4px; justify-items: start; }
@@ -4704,6 +4736,33 @@ html.lu-layer-applying [data-ed-props-panel] .ed-props__inner {
   outline: none;
   background: transparent;
   cursor: text;
+}
+
+/* 표 칸을 더블클릭했을 때 그 자리에 얹는 입력칸 */
+.ed-table-edit {
+  position: absolute;
+  z-index: 241;
+  box-sizing: border-box;
+  outline: 1px dashed rgba(123, 40, 64, 0.9);
+  overflow: hidden;
+}
+.ed-table-edit__input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 2px 4px;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: var(--ed-table-bg, #fff);
+  color: var(--ed-table-color, #2e2a27);
+  font-family: var(--ed-table-family, Pretendard);
+  font-size: var(--ed-table-size, 12px);
+  line-height: 1.25;
+  text-align: var(--ed-table-align, center);
+  overflow: auto;
 }
 
 .ed-ctx {
@@ -6666,9 +6725,11 @@ html.is-ed-m-more-tab .ed.is-mobile .ed-float-tools > .ed-topbar__actions { disp
 
 .ed.is-mobile [data-ed-data-panel],
 .ed.is-mobile .ed-data-panel,
+.ed.is-mobile .ed-data-fab,
 .ed.is-mobile .ed-data-restore,
 html.is-ed-mobile [data-ed-data-panel],
 html.is-ed-mobile .ed-data-panel,
+html.is-ed-mobile .ed-data-fab,
 html.is-ed-mobile .ed-data-restore {
   display: none !important;
 }

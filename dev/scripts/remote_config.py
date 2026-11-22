@@ -5,21 +5,21 @@
 """
 import os
 
-# SSH (서비스 전용)
-HOST = '115.41.222.123'
-USER = 'uptube1'
+# SSH (서비스 전용) — 2026-10-20 VPS 이전
+HOST = '115.71.237.69'
+USER = 'root'
 PASSWORD = os.environ.get('LABELUP_SSH_PASSWORD', '')
-REMOTE_ROOT = '/home/uptube1'
-# 로컬 dev/public  ↔  원격 www (PHPS 문서루트)
+REMOTE_ROOT = '/home/wwwroot/labelup'
+# 로컬 dev/public  ↔  원격 www (nginx 문서루트)
 REMOTE_PUBLIC = REMOTE_ROOT + '/www'
 
-# 공개 URL
-APP_URL = 'https://www.labelup.co.kr'
-PUBLIC_HOST = 'www.labelup.co.kr'
+# 공개 URL (도메인 전환 전까지 테스트 호스트)
+APP_URL = 'http://labelup12.vps.phps.kr'
+PUBLIC_HOST = 'labelup12.vps.phps.kr'
 
-# MySQL
-DB_HOST = 'db01.phps.co.kr'
+# MySQL (VPS 로컬)
+DB_HOST = '127.0.0.1'
 DB_PORT = '3306'
 DB_DATABASE = 'uptube1'
-DB_USERNAME = 'uptube1'
+DB_USERNAME = 'root'
 DB_PASSWORD = os.environ.get('LABELUP_DB_PASSWORD', '')

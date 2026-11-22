@@ -34,13 +34,9 @@
     var bleedXPx = frame.BleedX * frame.Scale;
     var bleedYPx = frame.BleedY * frame.Scale;
   }
-  <div class="canvas-stage__skia"
-       style="@($"left:{frame.Ox - bleedXPx:0.##}px;top:{frame.Oy - bleedYPx:0.##}px;width:{Math.Max(8, frame.LabelW + bleedXPx * 2f):0.##}px;height:{Math.Max(8, frame.LabelH + bleedYPx * 2f):0.##}px")">
-    <SKCanvasView @ref="_view"
-                  class="skia-view"
-                  IgnorePixelScaling="true"
-                  OnPaintSurface="OnPaintSurface" />
-  </div>
+  <SkiaStage @ref="_skia"
+             BoxStyle="@($"left:{frame.Ox - bleedXPx:0.##}px;top:{frame.Oy - bleedYPx:0.##}px;width:{Math.Max(8, frame.LabelW + bleedXPx * 2f):0.##}px;height:{Math.Max(8, frame.LabelH + bleedYPx * 2f):0.##}px")"
+             Paint="OnPaintSurface" />
   <div class="canvas-stage__frame"
        style="@($"left:{frame.Ox:0.##}px;top:{frame.Oy:0.##}px;width:{Math.Max(8, frame.LabelW):0.##}px;height:{Math.Max(8, frame.LabelH):0.##}px")"
        aria-hidden="true"></div>
@@ -84,6 +80,25 @@
       <div @ref="_inlineRef" class="ed-inline-edit__doc" style="@style.Inner"></div>
     </div>
   }
+  @if (TableEdit is { } tableEdit)
+  {
+    var cellStyle = TableCellEditStyle(tableEdit, _tableEditRow, _tableEditCol, frame.Ox, frame.Oy, frame.Scale);
+    <div class="ed-table-edit"
+         style="@cellStyle"
+         title="칸 글 편집 — Esc 취소, 바깥을 누르면 완료"
+         @onpointerdown:stopPropagation="true"
+         @onpointermove:stopPropagation="true"
+         @onpointerup:stopPropagation="true"
+         @ondblclick:stopPropagation="true"
+         @onwheel:stopPropagation="true">
+      <textarea @ref="_tableEditRef"
+                class="ed-table-edit__input"
+                value="@_tableEditText"
+                @oninput="OnTableEditInput"
+                @onblur="() => CommitTableEdit()"
+                @onkeydown="OnTableEditKey"></textarea>
+    </div>
+  }
   @if (_ctxOpen)
   {
     var hasSel = Session.SelectedIds.Count > 0;
@@ -91,9 +106,14 @@
       @if (_ctxTable is { } table)
       {
         table.EnsureTableSize();
-        <div class="ed-ctx__cap">@( _ctxCell is { } loc ? $"표 {loc.Row + 1}행 {loc.Col + 1}열" : "표" )</div>
+        <div class="ed-ctx__cap">@(CtxTableCap)</div>
         @if (_ctxCell is { } cell)
         {
+          <button type="button" disabled="@(!CtxCanMergeSelection)" @onclick="CtxMergeSelection">선택한 칸 합치기</button>
+          <button type="button" disabled="@(!CtxCanMergeRight)" @onclick="CtxMergeRight">오른쪽과 합치기</button>
+          <button type="button" disabled="@(!CtxCanMergeDown)" @onclick="CtxMergeDown">아래와 합치기</button>
+          <button type="button" disabled="@(!CtxCanSplit)" @onclick="CtxSplitCells">셀 분할</button>
+          <div class="ed-ctx__sep"></div>
           <label class="ed-ctx__row">
             이 셀 배경
             <input type="color" value="@ColorUtil.ToHtmlColor(table.GetTableCellFill(cell.Row, cell.Col), CtxWhite)" @onchange="e => CtxSetCellFill(e)" />
@@ -130,7 +150,7 @@
 </div>
 
 @code {
-    private SKCanvasView? _view;
+    private SkiaStage? _skia;
     private ElementReference _stageRef;
     private float _viewW = 800;
     private float _viewH = 600;
@@ -199,6 +219,12 @@
                 EditorLog.Error("캔버스 글 편집기 연결 실패", ex);
             }
         }
+        if (_tableEditId is not null && !_tableEditBound)
+        {
+            _tableEditBound = true;
+            try { await Js.InvokeVoidAsync("labelUpEditor.focusSelect", _tableEditRef); }
+            catch { }
+        }
 
         if (_ctxBlocked) return;
         try
@@ -227,7 +253,7 @@
             return;
         }
         if (!changed) return;
-        _view?.Invalidate();
+        _skia?.Invalidate();
         InvokeAsync(StateHasChanged);
     }
 
@@ -244,9 +270,9 @@
 
         var baseAngle = handle switch
         {
-            HandleKind.E or HandleKind.W => 0f,
+            HandleKind.E or HandleKind.W or HandleKind.TableCol => 0f,
             HandleKind.Se or HandleKind.Nw => 45f,
-            HandleKind.S or HandleKind.N => 90f,
+            HandleKind.S or HandleKind.N or HandleKind.TableRow => 90f,
             HandleKind.Ne or HandleKind.Sw => 135f,
             _ => float.NaN
         };
@@ -273,7 +299,21 @@
         if (_touchPointer) { SetCursor(null); return; }
         if (Session.Selected is not { } sel || sel.Locked) { SetCursor(null); return; }
         var h = HitTest.HitHandle(sel, docX, docY, Session.Zoom);
-        SetCursor(h is HandleKind.None or HandleKind.Move ? null : CursorFor(sel, h));
+        if (h is not (HandleKind.None or HandleKind.Move))
+        {
+            SetCursor(CursorFor(sel, h));
+            return;
+        }
+        if (sel.Type == ObjectType.Table)
+        {
+            var grid = HitTest.HitTableGridLine(sel, docX, docY, Session.Zoom);
+            if (grid is { } g)
+            {
+                SetCursor(CursorFor(sel, g.Vertical ? HandleKind.TableCol : HandleKind.TableRow));
+                return;
+            }
+        }
+        SetCursor(null);
     }
 
     private bool IsCoarsePointer()
@@ -293,10 +333,11 @@
         _dragging = false;
         _marquee = false;
         _handle = HandleKind.None;
+        _tableGridIndex = 0;
         Session.Zoom = Math.Clamp(zoom, EditorSession.MinZoom, EditorSession.MaxZoom);
         Session.PanX = panX;
         Session.PanY = panY;
-        _view?.Invalidate();
+        _skia?.Invalidate();
         _ = InvokeAsync(StateHasChanged);
     }
 
@@ -332,6 +373,12 @@
             : Session.Selected is { Type: ObjectType.Table } selected ? selected
             : null;
         _ctxCell = _ctxTable is null ? null : HitTest.HitTableCell(_ctxTable, dx, dy);
+        if (_ctxTable is { } ctxTable && _ctxCell is { } ctxCell)
+        {
+            var box = Session.TableFocusBox(ctxTable);
+            if (ctxCell.Row < box.R0 || ctxCell.Row > box.R1 || ctxCell.Col < box.C0 || ctxCell.Col > box.C1)
+                Session.FocusTableCell(ctxTable, ctxCell.Row, ctxCell.Col);
+        }
         _ctxOpen = true;
     }
 
@@ -340,17 +387,18 @@
         _ = InvokeAsync(() =>
         {
             CloseInlineIfStale();
+            CloseTableIfStale();
             if (Session.PendingFit && _viewW >= 360 && _viewH >= 220)
             {
                 Session.FitToView(_viewW, _viewH);
                 return;
             }
-            _view?.Invalidate();
+            _skia?.Invalidate();
             StateHasChanged();
         });
     }
 
-    public void Invalidate() => _view?.Invalidate();
+    public void Invalidate() => _skia?.Invalidate();
 
     // ── 캔버스에서 바로 글 고치기 ─────────────────────────────────────────────
     // 글상자를 더블클릭하면 그 자리에 HTML 편집기를 얹는다. 속성바가 쓰는 것과 같은
@@ -361,6 +409,14 @@
     private DesignObject? _inlineSnapshot;
     private bool _inlineHistory;
     private bool _inlineBound;
+    private int _tableGridIndex;
+    private ElementReference _tableEditRef;
+    private string? _tableEditId;
+    private int _tableEditRow;
+    private int _tableEditCol;
+    private string _tableEditText = "";
+    private string _tableEditSnapshot = "";
+    private bool _tableEditBound;
 
     /// <summary>1mm가 CSS 픽셀 몇 개인지(96dpi). pt로 적힌 글자 크기를 mm에 맞추는 데 쓴다.</summary>
     private const float CssPxPerMm = 96f / 25.4f;
@@ -370,6 +426,11 @@
         => _inlineId is null
             ? null
             : Session.CurrentCell.Objects.FirstOrDefault(o => o.Id == _inlineId);
+
+    private DesignObject? TableEdit
+        => _tableEditId is null
+            ? null
+            : Session.CurrentCell.Objects.FirstOrDefault(o => o.Id == _tableEditId && o.Type == ObjectType.Table);
 
     /// <summary>더블클릭으로 바로 고칠 수 있는 글상자인지.</summary>
     private static bool CanEditInline(DesignObject obj)
@@ -395,6 +456,18 @@
         if (hit.Type is ObjectType.Barcode or ObjectType.Qr)
         {
             BeginValueEdit(hit);
+            return;
+        }
+        if (hit.Type == ObjectType.Table)
+        {
+            if (hit.Locked)
+            {
+                Session.Status = "잠긴 항목은 고칠 수 없습니다";
+                Session.Notify();
+                return;
+            }
+            var cell = HitTest.HitTableCell(hit, dx, dy) ?? (Session.TableFocusRow, Session.TableFocusCol);
+            BeginTableCellEdit(hit, cell.Row, cell.Col);
             return;
         }
         if (hit.Type != ObjectType.Text)
@@ -428,6 +501,110 @@
         Session.Select(obj.Id);
         Session.Status = $"{what} 내용 편집 — 속성바 내용 칸에 타 주세요";
         Session.Notify();
+    }
+
+    private void BeginTableCellEdit(DesignObject obj, int row, int col)
+    {
+        if (obj.Type != ObjectType.Table || obj.Locked) return;
+        if (_tableEditId == obj.Id && _tableEditRow == row && _tableEditCol == col)
+            return;
+        if (_tableEditId is not null)
+            CommitTableEdit();
+        EndInlineEdit(true);
+        obj.EnsureTableSize();
+        Session.Select(obj.Id);
+        Session.FocusTableCell(obj, row, col);
+        _tableEditId = obj.Id;
+        _tableEditRow = Session.TableFocusRow;
+        _tableEditCol = Session.TableFocusCol;
+        _tableEditSnapshot = obj.GetTableCell(_tableEditRow, _tableEditCol);
+        _tableEditText = _tableEditSnapshot;
+        _tableEditBound = false;
+        _dragging = false;
+        _marquee = false;
+        _handle = HandleKind.None;
+        _dragStarts.Clear();
+        SetCursor(null);
+        Session.Status = "칸 글 편집 — Esc 취소, 바깥을 누르면 완료";
+        Session.Notify();
+    }
+
+    private void CommitTableEdit(bool notify = true)
+    {
+        if (_tableEditId is null) return;
+        var obj = TableEdit;
+        var row = _tableEditRow;
+        var col = _tableEditCol;
+        var text = _tableEditText ?? "";
+        var snapshot = _tableEditSnapshot;
+        _tableEditId = null;
+        _tableEditBound = false;
+        _tableEditText = "";
+        _tableEditSnapshot = "";
+        if (obj is not null && !string.Equals(text, snapshot, StringComparison.Ordinal))
+        {
+            obj.SetTableCell(row, col, snapshot);
+            History.Push(Session.Document);
+            obj.SetTableCell(row, col, text);
+            Session.Dirty = true;
+        }
+        Session.Status = "준비됨";
+        if (notify)
+            Session.Notify();
+    }
+
+    private void CancelTableEdit()
+    {
+        if (_tableEditId is null) return;
+        var obj = TableEdit;
+        if (obj is not null)
+            obj.SetTableCell(_tableEditRow, _tableEditCol, _tableEditSnapshot);
+        _tableEditId = null;
+        _tableEditBound = false;
+        _tableEditText = "";
+        _tableEditSnapshot = "";
+        Session.Status = "준비됨";
+        Session.Notify();
+    }
+
+    private void OnTableEditInput(ChangeEventArgs e)
+    {
+        _skipRender = true;
+        _tableEditText = e.Value?.ToString() ?? "";
+    }
+
+    private void OnTableEditKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+        {
+            CancelTableEdit();
+            return;
+        }
+        if (e.Key == "Enter" && !e.ShiftKey)
+        {
+            _tableEditText = (_tableEditText ?? "").TrimEnd('\r', '\n');
+            CommitTableEdit();
+        }
+    }
+
+    private string TableCellEditStyle(DesignObject o, int row, int col, float ox, float oy, float viewScale)
+    {
+        var cell = o.TableCellLocal(row, col);
+        var left = ox + (o.X + cell.X) * viewScale;
+        var top = oy + (o.Y + cell.Y) * viewScale;
+        var w = Math.Max(8f, cell.W * viewScale);
+        var h = Math.Max(8f, cell.H * viewScale);
+        var rotate = Math.Abs(o.Rotation) > 0.01f
+            ? $"transform:rotate({o.Rotation:0.##}deg);transform-origin:{(o.Width / 2f - cell.X) * viewScale:0.##}px {(o.Height / 2f - cell.Y) * viewScale:0.##}px;"
+            : "";
+        var fill = o.TableCellFill(row, col);
+        var bg = string.IsNullOrWhiteSpace(fill) || ColorUtil.IsTransparent(fill) ? "#ffffff" : ColorUtil.ToHtmlColor(fill, "#ffffff");
+        var align = o.TextAlign is "left" or "right" ? o.TextAlign : "center";
+        var size = Math.Max(9f, o.FontSize * viewScale);
+        return $"left:{left:0.##}px;top:{top:0.##}px;width:{w:0.##}px;height:{h:0.##}px;{rotate}" +
+               $"--ed-table-bg:{bg};--ed-table-align:{align};--ed-table-size:{size:0.##}px;" +
+               $"--ed-table-color:{ColorUtil.ToHtmlColor(o.Fill, "#2e2a27")};" +
+               $"--ed-table-family:{CssFamily(o.FontFamily)};";
     }
 
     private void BeginInlineEdit(DesignObject obj)
@@ -481,6 +658,16 @@
         _inlineSnapshot = null;
         _inlineHistory = false;
         _inlineBound = false;
+    }
+
+    private void CloseTableIfStale()
+    {
+        if (_tableEditId is null) return;
+        if (Session.Dialog == EditorDialog.None
+            && Session.SelectedIds.Contains(_tableEditId)
+            && TableEdit is not null)
+            return;
+        CommitTableEdit(notify: false);
     }
 
     private void OnInlineKeyDown(KeyboardEventArgs e)
@@ -717,7 +904,11 @@
         if (Fonts.IsReady)
         {
             foreach (var sel in Session.SelectedObjects)
+            {
                 DocumentRenderer.DrawSelection(canvas, sel, Session.PxPerMm, Session.Zoom);
+                if (sel.Type == ObjectType.Table)
+                    DocumentRenderer.DrawTableCellFocus(canvas, sel, Session.TableFocusRow, Session.TableFocusCol, Session.TableFocusRow2, Session.TableFocusCol2, Session.Zoom);
+            }
         }
         canvas.Restore();
 
@@ -1029,6 +1220,8 @@
     private void OnPointerDown(MouseEventArgs e)
     {
         if (_gestureLock) return;
+        if (_tableEditId is not null)
+            CommitTableEdit();
         _ctxOpen = false;
         _touchPointer = IsCoarsePointer();
         var p = StagePoint(e);
@@ -1065,12 +1258,37 @@
         }
 
         var hit = HitTest.HitObject(Session.CurrentCell.Objects, dx, dy, _touchPointer ? Math.Max(1.6f, slop) : 0.8f);
+        if (hit is { Type: ObjectType.Table, Locked: false }
+            && HitTest.HitTableGridLine(hit, dx, dy, Session.Zoom, slop) is { } grid)
+        {
+            if (!Session.SelectedIds.Contains(hit.Id))
+                Session.Select(hit.Id);
+            _handle = grid.Vertical ? HandleKind.TableCol : HandleKind.TableRow;
+            _tableGridIndex = grid.Index;
+            _dragging = true;
+            _dragStarts = [hit.Clone()];
+            SetCursor(CursorFor(hit, _handle));
+            return;
+        }
         if (hit != null)
         {
+            var tableCell = hit.Type == ObjectType.Table ? HitTest.HitTableCell(hit, dx, dy) : null;
+            if (tableCell is { } loc
+                && Session.SelectedIds.Contains(hit.Id)
+                && e.ShiftKey
+                && !e.CtrlKey)
+            {
+                Session.FocusTableCell(hit, loc.Row, loc.Col, extend: true);
+                Session.Notify();
+                return;
+            }
             if (e.ShiftKey || e.CtrlKey)
                 Session.ToggleSelect(hit.Id);
             else if (!Session.SelectedIds.Contains(hit.Id))
                 Session.Select(hit.Id);
+
+            if (tableCell is { } picked)
+                Session.FocusTableCell(hit, picked.Row, picked.Col);
 
             SetCursor(null);
             if (!hit.Locked)
@@ -1121,7 +1339,7 @@
         {
             _mx2 = dx;
             _my2 = dy;
-            _view?.Invalidate();
+            _skia?.Invalidate();
             return;
         }
 
@@ -1151,7 +1369,15 @@
         }
         else if (Session.Selected is { } sel && _dragStarts[0] is { } origin)
         {
-            if (_handle == HandleKind.Rotate)
+            if (_handle is HandleKind.TableCol or HandleKind.TableRow)
+            {
+                var local = HitTest.ToLocal(sel, dx, dy);
+                if (_handle == HandleKind.TableCol)
+                    sel.SetTableColLine(_tableGridIndex, local.X);
+                else
+                    sel.SetTableRowLine(_tableGridIndex, local.Y);
+            }
+            else if (_handle == HandleKind.Rotate)
             {
                 var cx = origin.X + origin.Width / 2f;
                 var cy = origin.Y + origin.Height / 2f;
@@ -1164,7 +1390,7 @@
         }
 
         Session.Dirty = true;
-        _view?.Invalidate();
+        _skia?.Invalidate();
     }
 
     private void OnPointerLeave(MouseEventArgs e)
@@ -1173,7 +1399,7 @@
         Session.CursorOverLabel = false;
         OnPointerUp(e);
         SetCursor(null);
-        _view?.Invalidate();
+        _skia?.Invalidate();
     }
 
     private void OnPointerUp(MouseEventArgs e)
@@ -1204,6 +1430,7 @@
         _dragging = false;
         _marquee = false;
         _handle = HandleKind.None;
+        _tableGridIndex = 0;
         _dragStarts.Clear();
 
         var up = StagePoint(e);
@@ -1219,6 +1446,97 @@
 
     private const string CtxWhite = "#ffffff";
     private const string CtxBlack = "#000000";
+
+    private string CtxTableCap
+    {
+        get
+        {
+            if (_ctxTable is null) return "표";
+            if (_ctxCell is not { } cell) return "표";
+            var box = Session.Selected?.Id == _ctxTable.Id
+                ? Session.TableFocusBox(_ctxTable)
+                : _ctxTable.TableSpanBox(cell.Row, cell.Col);
+            return box.R0 == box.R1 && box.C0 == box.C1
+                ? $"표 {box.R0 + 1}행 {box.C0 + 1}열"
+                : $"표 {box.R0 + 1}–{box.R1 + 1}행 {box.C0 + 1}–{box.C1 + 1}열";
+        }
+    }
+
+    private bool CtxCanMergeSelection
+        => _ctxTable is { } t && Session.TableFocusHasRange(t);
+
+    private bool CtxCanMergeRight
+        => _ctxTable is { } t && t.CanMergeTableRight(Session.TableFocusRow, Session.TableFocusCol);
+
+    private bool CtxCanMergeDown
+        => _ctxTable is { } t && t.CanMergeTableDown(Session.TableFocusRow, Session.TableFocusCol);
+
+    private bool CtxCanSplit
+        => _ctxTable is { } t && RangeHasMerge(t);
+
+    private bool RangeHasMerge(DesignObject table)
+    {
+        var box = Session.TableFocusBox(table);
+        for (var r = box.R0; r <= box.R1; r++)
+        {
+            for (var c = box.C0; c <= box.C1; c++)
+            {
+                if (table.IsTableCellMerged(r, c))
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    private void CtxMergeSelection()
+    {
+        if (_ctxTable is not { } table || !Session.TableFocusHasRange(table)) return;
+        var box = Session.TableFocusBox(table);
+        History.Push(Session.Document);
+        if (!table.MergeTableCells(box.R0, box.C0, box.R1, box.C1)) return;
+        Session.FocusTableCell(table, box.R0, box.C0);
+        Session.Dirty = true;
+        _ctxOpen = false;
+        Session.Status = "칸을 합쳤습니다";
+        Session.Notify();
+    }
+
+    private void CtxMergeRight()
+    {
+        if (_ctxTable is not { } table) return;
+        History.Push(Session.Document);
+        if (!table.MergeTableRight(Session.TableFocusRow, Session.TableFocusCol)) return;
+        Session.FocusTableCell(table, Session.TableFocusRow, Session.TableFocusCol);
+        Session.Dirty = true;
+        _ctxOpen = false;
+        Session.Status = "오른쪽 칸과 합쳤습니다";
+        Session.Notify();
+    }
+
+    private void CtxMergeDown()
+    {
+        if (_ctxTable is not { } table) return;
+        History.Push(Session.Document);
+        if (!table.MergeTableDown(Session.TableFocusRow, Session.TableFocusCol)) return;
+        Session.FocusTableCell(table, Session.TableFocusRow, Session.TableFocusCol);
+        Session.Dirty = true;
+        _ctxOpen = false;
+        Session.Status = "아래 칸과 합쳤습니다";
+        Session.Notify();
+    }
+
+    private void CtxSplitCells()
+    {
+        if (_ctxTable is not { } table) return;
+        var box = Session.TableFocusBox(table);
+        History.Push(Session.Document);
+        if (!table.UnmergeTableRange(box.R0, box.C0, box.R1, box.C1)) return;
+        Session.FocusTableCell(table, box.R0, box.C0);
+        Session.Dirty = true;
+        _ctxOpen = false;
+        Session.Status = "칸을 나눴습니다";
+        Session.Notify();
+    }
 
     private void CtxSetCellFill(ChangeEventArgs e)
     {

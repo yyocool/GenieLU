@@ -58,7 +58,11 @@ public enum HandleKind
     Move,
     Nw, Ne, Sw, Se,
     N, S, E, W,
-    Rotate
+    Rotate,
+    /// <summary>표 안 세로선. 양쪽 열 너비를 나눈다.</summary>
+    TableCol,
+    /// <summary>표 안 가로선. 양쪽 행 높이를 나눈다.</summary>
+    TableRow
 }
 
 /// <summary>여러 항목을 맞출 기준. 선택 전체를 감싸는 네모의 어느 선에 붙일지를 가리킨다.</summary>

@@ -2598,18 +2598,20 @@ public static class DocumentRenderer
         obj.EnsureTableSize();
         var rows = obj.TableRows;
         var cols = obj.TableCols;
-        var cw = obj.Width / cols;
-        var rh = obj.Height / rows;
+        var xs = obj.TableColEdges();
+        var ys = obj.TableRowEdges();
         var sw = Math.Max(0.12f, obj.TableBorderWidth);
         for (var r = 0; r < rows; r++)
         {
             for (var c = 0; c < cols; c++)
             {
+                if (!obj.IsTableCellOrigin(r, c)) continue;
                 var fillCss = obj.TableCellFill(r, c);
                 if (string.IsNullOrWhiteSpace(fillCss) || ColorUtil.IsTransparent(fillCss))
                     continue;
+                var box = obj.TableSpanBox(r, c);
                 using var fill = new SKPaint { Color = ColorUtil.Parse(fillCss, alpha), IsAntialias = true };
-                canvas.DrawRect(c * cw, r * rh, cw, rh, fill);
+                canvas.DrawRect(xs[box.C0], ys[box.R0], xs[box.C1 + 1] - xs[box.C0], ys[box.R1 + 1] - ys[box.R0], fill);
             }
         }
         using var stroke = new SKPaint
@@ -2620,26 +2622,110 @@ public static class DocumentRenderer
             StrokeWidth = sw
         };
         for (var r = 0; r <= rows; r++)
-            canvas.DrawLine(0, r * rh, obj.Width, r * rh, stroke);
+        {
+            var c = 0;
+            while (c < cols)
+            {
+                if (r > 0 && r < rows && obj.TableCellsShareMerge(r - 1, c, r, c))
+                {
+                    c++;
+                    continue;
+                }
+                var start = c;
+                while (c < cols && !(r > 0 && r < rows && obj.TableCellsShareMerge(r - 1, c, r, c)))
+                    c++;
+                canvas.DrawLine(xs[start], ys[r], xs[c], ys[r], stroke);
+            }
+        }
         for (var c = 0; c <= cols; c++)
-            canvas.DrawLine(c * cw, 0, c * cw, obj.Height, stroke);
+        {
+            var r = 0;
+            while (r < rows)
+            {
+                if (c > 0 && c < cols && obj.TableCellsShareMerge(r, c - 1, r, c))
+                {
+                    r++;
+                    continue;
+                }
+                var start = r;
+                while (r < rows && !(c > 0 && c < cols && obj.TableCellsShareMerge(r, c - 1, r, c)))
+                    r++;
+                canvas.DrawLine(xs[c], ys[start], xs[c], ys[r], stroke);
+            }
+        }
         using var tp = new SKPaint { Color = ColorUtil.Parse(obj.Fill, alpha), IsAntialias = true };
-        using var font = MakeStyledFont(obj.FontFamily, obj.Bold, obj.Italic, Math.Min(obj.FontSize, rh * 0.55f));
+        var minRh = obj.Height;
         for (var r = 0; r < rows; r++)
         {
             for (var c = 0; c < cols; c++)
             {
+                if (!obj.IsTableCellOrigin(r, c)) continue;
+                var box = obj.TableSpanBox(r, c);
+                minRh = Math.Min(minRh, ys[box.R1 + 1] - ys[box.R0]);
+            }
+        }
+        using var font = MakeStyledFont(obj.FontFamily, obj.Bold, obj.Italic, Math.Min(obj.FontSize, Math.Max(1.2f, minRh * 0.55f)));
+        for (var r = 0; r < rows; r++)
+        {
+            for (var c = 0; c < cols; c++)
+            {
+                if (!obj.IsTableCellOrigin(r, c)) continue;
                 var cell = obj.GetTableCell(r, c);
                 if (string.IsNullOrWhiteSpace(cell)) continue;
+                var box = obj.TableSpanBox(r, c);
+                var x0 = xs[box.C0];
+                var y0 = ys[box.R0];
+                var cw = xs[box.C1 + 1] - x0;
+                var rh = ys[box.R1 + 1] - y0;
                 canvas.Save();
-                canvas.ClipRect(new SKRect(c * cw, r * rh, (c + 1) * cw, (r + 1) * rh));
+                canvas.ClipRect(new SKRect(x0, y0, x0 + cw, y0 + rh));
+                var pad = Math.Min(0.5f, cw * 0.08f);
                 var tw = font.MeasureText(cell);
-                var x = c * cw + Math.Max(0.3f, (cw - tw) / 2f);
-                var y = r * rh + rh * 0.68f;
+                var x = obj.TextAlign switch
+                {
+                    "left" => x0 + pad,
+                    "right" => x0 + cw - tw - pad,
+                    _ => x0 + Math.Max(pad, (cw - tw) / 2f)
+                };
+                var y = obj.VerticalAlign switch
+                {
+                    "top" => y0 + rh * 0.38f,
+                    "bottom" => y0 + rh * 0.88f,
+                    _ => y0 + rh * 0.68f
+                };
                 canvas.DrawText(cell, x, y, SKTextAlign.Left, font, tp);
                 canvas.Restore();
             }
         }
+    }
+
+    /// <summary>고른 표에서 지금 글을 넣는 칸을 한 번 더 그려 어디에 타는지 보이게 한다.</summary>
+    public static void DrawTableCellFocus(SKCanvas canvas, DesignObject obj, int row, int col, int row2, int col2, float zoom)
+    {
+        if (obj.Type != ObjectType.Table) return;
+        obj.EnsureTableSize();
+        var cell = obj.TableSelectionLocal(row, col, row2, col2);
+        canvas.Save();
+        canvas.Translate(obj.X + obj.Width / 2f, obj.Y + obj.Height / 2f);
+        if (Math.Abs(obj.Rotation) > 0.01f)
+            canvas.RotateDegrees(obj.Rotation);
+        canvas.Translate(-obj.Width / 2f, -obj.Height / 2f);
+        using var wash = new SKPaint
+        {
+            Color = new SKColor(0x7B, 0x28, 0x40, 28),
+            IsAntialias = true,
+            Style = SKPaintStyle.Fill
+        };
+        canvas.DrawRect(cell.X, cell.Y, Math.Max(0.4f, cell.W), Math.Max(0.4f, cell.H), wash);
+        using var box = new SKPaint
+        {
+            Color = new SKColor(0x7B, 0x28, 0x40, 170),
+            IsAntialias = true,
+            Style = SKPaintStyle.Stroke,
+            StrokeWidth = 0.42f / Math.Max(0.2f, zoom)
+        };
+        canvas.DrawRect(cell.X + 0.12f, cell.Y + 0.12f, Math.Max(0.4f, cell.W - 0.24f), Math.Max(0.4f, cell.H - 0.24f), box);
+        canvas.Restore();
     }
 
     private static void DrawSvgParts(SKCanvas canvas, DesignObject obj, byte alpha)

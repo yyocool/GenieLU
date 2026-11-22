@@ -5,6 +5,7 @@ using LabelUp.Editor;
 using LabelUp.Editor.Services;
 
 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+LinkerPreserve.Keep();
 
 var builder = WebAssemblyHostBuilder.CreateDefault(args);
 builder.RootComponents.Add<App>("#app");

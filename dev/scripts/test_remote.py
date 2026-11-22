@@ -3,7 +3,7 @@ import sys
 import paramiko
 import urllib.request
 
-from remote_config import HOST, USER, PASSWORD, APP_URL, PUBLIC_HOST
+from remote_config import HOST, USER, PASSWORD, APP_URL, PUBLIC_HOST, REMOTE_ROOT, REMOTE_PUBLIC
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
@@ -50,8 +50,8 @@ def main():
     cmds = [
         f'curl -s -o /tmp/lu_health.out -w "%{{http_code}}" {APP_URL}/api/health; echo; cat /tmp/lu_health.out',
         f'curl -s -o /tmp/lu_home.out -w "%{{http_code}}" {APP_URL}/; echo; head -c 200 /tmp/lu_home.out',
-        f'test -f /home/uptube1/www/index.php && echo www_ok',
-        f'test -f /home/uptube1/.env && echo env_ok',
+        f'test -f {REMOTE_PUBLIC}/index.php && echo www_ok',
+        f'test -f {REMOTE_ROOT}/.env && echo env_ok',
     ]
     for c in cmds:
         _, o, _ = ssh.exec_command(c)

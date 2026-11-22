@@ -1,0 +1,12 @@
+UPDATE ai_example_prompts SET label = '라벨 추천', updated_at = NOW() WHERE label LIKE '☆%추천%';
+UPDATE ai_example_prompts SET label = '주소 라벨', updated_at = NOW() WHERE label LIKE '◎%주소%';
+UPDATE ai_example_prompts SET label = '바코드', updated_at = NOW() WHERE label LIKE '▦%바코드%';
+UPDATE ai_example_prompts SET label = '원형 스티커', updated_at = NOW() WHERE label LIKE '○%원형%';
+UPDATE ai_example_prompts SET label = '가격표', updated_at = NOW() WHERE label LIKE '◇%가격표%';
+UPDATE ai_example_prompts SET label = '클립아트', updated_at = NOW() WHERE label LIKE '✦%클립아트%';
+UPDATE ai_example_prompts SET label = '일러스트', updated_at = NOW() WHERE label LIKE '♡%일러스트%';
+UPDATE ai_example_prompts SET label = '식품 문구', updated_at = NOW() WHERE label LIKE '◆%식품%';
+UPDATE ai_example_prompts SET label = '화장품', updated_at = NOW() WHERE label LIKE '◐%화장품%';
+UPDATE ai_example_prompts SET label = '배송주의', updated_at = NOW() WHERE label LIKE '▣%배송%';
+UPDATE ai_example_prompts SET label = '잎사귀', updated_at = NOW() WHERE label LIKE '✿%잎사귀%';
+UPDATE ai_example_prompts SET label = '문구', updated_at = NOW() WHERE label LIKE '✦%문구%' OR label = '✦ 문구';

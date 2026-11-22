@@ -1,0 +1,13 @@
+<linker>
+  <assembly fullname="Microsoft.AspNetCore.Components.Web">
+    <type fullname="Microsoft.AspNetCore.Components.Web.KeyboardEventArgs" preserve="all" />
+    <type fullname="Microsoft.AspNetCore.Components.Web.MouseEventArgs" preserve="all" />
+    <type fullname="Microsoft.AspNetCore.Components.Web.PointerEventArgs" preserve="all" />
+    <type fullname="Microsoft.AspNetCore.Components.Web.WheelEventArgs" preserve="all" />
+    <type fullname="Microsoft.AspNetCore.Components.Web.DragEventArgs" preserve="all" />
+    <type fullname="Microsoft.AspNetCore.Components.ElementReferenceExtensions" preserve="all" />
+  </assembly>
+  <assembly fullname="Microsoft.AspNetCore.Components">
+    <type fullname="Microsoft.AspNetCore.Components.ChangeEventArgs" preserve="all" />
+  </assembly>
+</linker>

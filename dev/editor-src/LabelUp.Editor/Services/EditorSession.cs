@@ -20,6 +20,11 @@ public sealed class EditorSession
     /// 판넬이 커서를 옮긴 뒤 비운다.
     /// </summary>
     public (int Row, int Col)? FocusDataCell { get; set; }
+    /// <summary>고른 표에서 글을 넣거나 속성바에 보이는 칸. 2는 Shift로 고른 반대쪽 모서리.</summary>
+    public int TableFocusRow { get; set; }
+    public int TableFocusCol { get; set; }
+    public int TableFocusRow2 { get; set; }
+    public int TableFocusCol2 { get; set; }
     public List<DesignObject> Clipboard { get; private set; } = [];
     public bool ShapeMenuOpen { get; set; }
     public bool DataManagerMinimized { get; set; }
@@ -500,11 +505,46 @@ public sealed class EditorSession
 
     public void Select(string? id)
     {
+        var same = string.Equals(SelectedId, id, StringComparison.Ordinal);
         SelectedIds.Clear();
         if (id is not null) SelectedIds.Add(id);
         SelectedId = id;
+        if (!same)
+        {
+            TableFocusRow = 0;
+            TableFocusCol = 0;
+            TableFocusRow2 = 0;
+            TableFocusCol2 = 0;
+        }
         PreparePlainText();
         Notify();
+    }
+
+    public void FocusTableCell(DesignObject table, int row, int col, bool extend = false)
+    {
+        table.EnsureTableSize();
+        var origin = table.ResolveTableCell(row, col);
+        if (extend)
+        {
+            TableFocusRow2 = origin.Row;
+            TableFocusCol2 = origin.Col;
+        }
+        else
+        {
+            TableFocusRow = origin.Row;
+            TableFocusCol = origin.Col;
+            TableFocusRow2 = origin.Row;
+            TableFocusCol2 = origin.Col;
+        }
+    }
+
+    public (int R0, int C0, int R1, int C1) TableFocusBox(DesignObject table)
+        => table.ExpandTableRange(TableFocusRow, TableFocusCol, TableFocusRow2, TableFocusCol2);
+
+    public bool TableFocusHasRange(DesignObject table)
+    {
+        var box = TableFocusBox(table);
+        return box.R1 > box.R0 || box.C1 > box.C0;
     }
 
     public void SelectMany(IEnumerable<string> ids)
@@ -1355,6 +1395,32 @@ public sealed class EditorSession
         PageIndex = Math.Clamp(PageIndex, 0, Document.Pages.Count - 1);
         LabelIndex = Math.Clamp(LabelIndex, 0, Document.Pages[PageIndex].Cells.Count - 1);
         ApplyCurrentSlotSize();
+    }
+
+    /// <summary>
+    /// 자료표의 모든 행을 라벨에 맞춘다. 아직 라벨에 안 올린 열이 하나도 없으면
+    /// 텍스트로 올려 표 값이 캔버스에 보이게 한다. 판넬은 접지 않는다.
+    /// </summary>
+    public int ApplyDataSheetToLabels()
+    {
+        if (Document.Data is not { Columns.Count: > 0 } data)
+            return 0;
+        var added = 0;
+        if (!data.Columns.Any(Document.HasBoundColumn))
+        {
+            foreach (var col in data.Columns.ToList())
+            {
+                PlaceBoundColumn(col, DataDisplayFormats.Text);
+                added++;
+            }
+        }
+        SyncDataLabels();
+        Dirty = true;
+        Status = added > 0
+            ? $"데이터 {data.RowCount}행을 적용하고 열 {added}개를 라벨에 넣었습니다"
+            : $"데이터 {data.RowCount}행을 라벨에 적용했습니다";
+        Notify();
+        return data.RowCount;
     }
 
     public int ExpandCustomSerial()

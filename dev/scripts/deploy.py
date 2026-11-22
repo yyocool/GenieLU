@@ -187,11 +187,16 @@ def main():
     db_name = DB_DATABASE
     db_user = DB_USERNAME
     db_password = DB_PASSWORD or existing_env.get('DB_PASSWORD', '')
-    if not db_password:
+    keep_existing_env = bool(existing_env) and os.environ.get('LABELUP_FORCE_ENV', '') != '1'
+    if not keep_existing_env and not db_password:
         print('DB_PASSWORD missing: set LABELUP_DB_PASSWORD or keep remote .env', file=sys.stderr)
         sys.exit(1)
 
-    env_content = f"""APP_NAME=LabelUp
+    if keep_existing_env:
+        print('keep remote .env (set LABELUP_FORCE_ENV=1 to rewrite)')
+        env_content = None
+    else:
+        env_content = f"""APP_NAME=LabelUp
 APP_ENV=remote
 APP_DEBUG=true
 APP_URL={app_url}
@@ -224,8 +229,9 @@ TOSS_API_CLIENT_KEY={toss_api_client}
 TOSS_API_SECRET_KEY={toss_api_secret}
 TOSS_DIRECT_EASY_PAYS={toss_direct}
 """
-    with sftp.open(REMOTE_ROOT + '/.env', 'w') as f:
-        f.write(env_content)
+    if env_content is not None:
+        with sftp.open(REMOTE_ROOT + '/.env', 'w') as f:
+            f.write(env_content)
 
     cmds = [
         f"mkdir -p {REMOTE_ROOT}/storage/{{uploads,designs,pdf,logs,ai-clipart,imports}}",

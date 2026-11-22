@@ -159,6 +159,17 @@ public sealed class DesignObject
     public List<string?> TableColFills { get; set; } = [];
     public List<string?> TableCellFills { get; set; } = [];
     public float TableBorderWidth { get; set; } = 0.2f;
+    /// <summary>열 너비 비율. 비어 있거나 개수가 모자라면 같은 너비로 본다.</summary>
+    public List<float> TableColWeights { get; set; } = [];
+    /// <summary>행 높이 비율. 비어 있거나 개수가 모자라면 같은 높이로 본다.</summary>
+    public List<float> TableRowWeights { get; set; } = [];
+    /// <summary>
+    /// 칸이 가로로 차지하는 칸 수. 1이면 단독, 2 이상이면 합친 칸의 시작점, 0이면 다른 칸에 먹힌 칸.
+    /// 비어 있으면 모두 1칸으로 본다.
+    /// </summary>
+    public List<int> TableColSpans { get; set; } = [];
+    /// <summary>칸이 세로로 차지하는 칸 수. 의미는 <see cref="TableColSpans"/>와 같다.</summary>
+    public List<int> TableRowSpans { get; set; } = [];
 
     public string? TableCellFill(int row, int col)
     {
@@ -313,6 +324,10 @@ public sealed class DesignObject
             TableColFills = [.. TableColFills],
             TableCellFills = [.. TableCellFills],
             TableBorderWidth = TableBorderWidth,
+            TableColWeights = [.. TableColWeights],
+            TableRowWeights = [.. TableRowWeights],
+            TableColSpans = [.. TableColSpans],
+            TableRowSpans = [.. TableRowSpans],
             ShapeKind = ShapeKind,
             ArrowHeads = ArrowHeads,
             PolygonSides = PolygonSides,
@@ -535,7 +550,8 @@ public sealed class DesignObject
     public string GetTableCell(int row, int col)
     {
         if (row < 0 || col < 0 || TableCols <= 0) return "";
-        var i = row * TableCols + col;
+        var origin = ResolveTableCell(row, col);
+        var i = origin.Row * TableCols + origin.Col;
         if (i < 0 || i >= TableCells.Count) return "";
         return TableCells[i] ?? "";
     }
@@ -543,7 +559,8 @@ public sealed class DesignObject
     public void SetTableCell(int row, int col, string value)
     {
         if (row < 0 || col < 0 || TableCols <= 0) return;
-        var i = row * TableCols + col;
+        var origin = ResolveTableCell(row, col);
+        var i = origin.Row * TableCols + origin.Col;
         while (TableCells.Count <= i) TableCells.Add("");
         TableCells[i] = value;
     }
@@ -551,7 +568,8 @@ public sealed class DesignObject
     public string? GetTableCellFill(int row, int col)
     {
         if (row < 0 || col < 0 || TableCols <= 0) return null;
-        var i = row * TableCols + col;
+        var origin = ResolveTableCell(row, col);
+        var i = origin.Row * TableCols + origin.Col;
         if (i < 0 || i >= TableCellFills.Count) return null;
         return TableCellFills[i];
     }
@@ -560,7 +578,8 @@ public sealed class DesignObject
     {
         EnsureTableSize();
         if (row < 0 || col < 0 || TableCols <= 0) return;
-        var i = row * TableCols + col;
+        var origin = ResolveTableCell(row, col);
+        var i = origin.Row * TableCols + origin.Col;
         if (i < 0 || i >= TableCellFills.Count) return;
         TableCellFills[i] = NormalizeTableFill(value);
     }
@@ -595,5 +614,405 @@ public sealed class DesignObject
         if (TableColFills.Count > TableCols) TableColFills.RemoveRange(TableCols, TableColFills.Count - TableCols);
         while (TableCellFills.Count < n) TableCellFills.Add(null);
         if (TableCellFills.Count > n) TableCellFills.RemoveRange(n, TableCellFills.Count - n);
+        FitTableWeights(TableColWeights, TableCols);
+        FitTableWeights(TableRowWeights, TableRows);
+        FitTableSpans(TableColSpans, n);
+        FitTableSpans(TableRowSpans, n);
+        RepairTableSpans();
+    }
+
+    /// <summary>열 경계 x (표 안쪽 mm). 길이 = 열 수 + 1, 첫값은 0, 끝값은 Width.</summary>
+    public float[] TableColEdges()
+    {
+        EnsureTableSize();
+        return TableEdges(TableColWeights, TableCols, Width);
+    }
+
+    /// <summary>행 경계 y (표 안쪽 mm). 길이 = 행 수 + 1, 첫값은 0, 끝값은 Height.</summary>
+    public float[] TableRowEdges()
+    {
+        EnsureTableSize();
+        return TableEdges(TableRowWeights, TableRows, Height);
+    }
+
+    /// <summary>표 안쪽 좌표로 본 칸 네모(mm). 합친 칸이면 시작점 기준으로 묶인 크기다.</summary>
+    public (float X, float Y, float W, float H) TableCellLocal(int row, int col)
+    {
+        EnsureTableSize();
+        var box = TableSpanBox(row, col);
+        var xs = TableColEdges();
+        var ys = TableRowEdges();
+        var x = xs[box.C0];
+        var y = ys[box.R0];
+        return (x, y, xs[box.C1 + 1] - x, ys[box.R1 + 1] - y);
+    }
+
+    /// <summary>고른 칸 범위의 바깥 네모(mm). 범위 안 합친 칸까지 포함한다.</summary>
+    public (float X, float Y, float W, float H) TableSelectionLocal(int r0, int c0, int r1, int c1)
+    {
+        var box = ExpandTableRange(r0, c0, r1, c1);
+        var xs = TableColEdges();
+        var ys = TableRowEdges();
+        var x = xs[box.C0];
+        var y = ys[box.R0];
+        return (x, y, xs[box.C1 + 1] - x, ys[box.R1 + 1] - y);
+    }
+
+    /// <summary>세로선 <paramref name="line"/> (1..열수-1)을 표 안쪽 x로 옮긴다. 양쪽 칸만 늘고 줄어든다.</summary>
+    public void SetTableColLine(int line, float localX)
+        => SetTableLine(TableColWeights, TableColEdges(), TableCols, Width, line, localX);
+
+    /// <summary>가로선 <paramref name="line"/> (1..행수-1)을 표 안쪽 y로 옮긴다. 양쪽 칸만 늘고 줄어든다.</summary>
+    public void SetTableRowLine(int line, float localY)
+        => SetTableLine(TableRowWeights, TableRowEdges(), TableRows, Height, line, localY);
+
+    private static void FitTableWeights(List<float> list, int count)
+    {
+        count = Math.Max(1, count);
+        while (list.Count < count)
+        {
+            var avg = list.Count == 0 ? 1f : list.Average();
+            list.Add(Math.Max(0.0001f, avg));
+        }
+        if (list.Count > count)
+            list.RemoveRange(count, list.Count - count);
+        for (var i = 0; i < list.Count; i++)
+        {
+            if (list[i] <= 0.0001f)
+                list[i] = 1f;
+        }
+    }
+
+    private static float[] TableEdges(List<float> weights, int count, float total)
+    {
+        var edges = new float[count + 1];
+        edges[0] = 0;
+        if (count <= 0)
+        {
+            edges[^1] = total;
+            return edges;
+        }
+        var sum = 0f;
+        for (var i = 0; i < count; i++)
+            sum += Math.Max(0.0001f, i < weights.Count ? weights[i] : 1f);
+        if (sum <= 0.0001f)
+            sum = count;
+        var x = 0f;
+        for (var i = 0; i < count; i++)
+        {
+            var w = Math.Max(0.0001f, i < weights.Count ? weights[i] : 1f);
+            x += total * (w / sum);
+            edges[i + 1] = x;
+        }
+        edges[count] = total;
+        return edges;
+    }
+
+    private static void SetTableLine(List<float> weights, float[] edges, int count, float total, int line, float local)
+    {
+        if (line < 1 || line >= count || edges.Length < count + 1) return;
+        var min = MinTableCellMm(total, count);
+        var lo = edges[line - 1] + min;
+        var hi = edges[line + 1] - min;
+        if (hi <= lo) return;
+        local = Math.Clamp(local, lo, hi);
+        for (var i = 0; i < count; i++)
+            weights[i] = edges[i + 1] - edges[i];
+        weights[line - 1] = local - edges[line - 1];
+        weights[line] = edges[line + 1] - local;
+    }
+
+    private static float MinTableCellMm(float total, int count)
+    {
+        if (count < 2) return 0.8f;
+        return Math.Max(0.8f, Math.Min(2f, total / (count * 3f)));
+    }
+
+    private int TableIndex(int row, int col) => row * TableCols + col;
+
+    public int GetTableColSpan(int row, int col)
+    {
+        EnsureTableSize();
+        if (row < 0 || col < 0 || row >= TableRows || col >= TableCols) return 1;
+        var i = TableIndex(row, col);
+        return i >= 0 && i < TableColSpans.Count ? TableColSpans[i] : 1;
+    }
+
+    public int GetTableRowSpan(int row, int col)
+    {
+        EnsureTableSize();
+        if (row < 0 || col < 0 || row >= TableRows || col >= TableCols) return 1;
+        var i = TableIndex(row, col);
+        return i >= 0 && i < TableRowSpans.Count ? TableRowSpans[i] : 1;
+    }
+
+    public bool IsTableCellOrigin(int row, int col)
+        => GetTableColSpan(row, col) > 0 && GetTableRowSpan(row, col) > 0;
+
+    public (int Row, int Col) ResolveTableCell(int row, int col)
+    {
+        EnsureTableSize();
+        if (TableRows < 1 || TableCols < 1) return (0, 0);
+        row = Math.Clamp(row, 0, TableRows - 1);
+        col = Math.Clamp(col, 0, TableCols - 1);
+        var i = TableIndex(row, col);
+        if (i >= 0 && i < TableColSpans.Count && i < TableRowSpans.Count
+            && TableColSpans[i] > 0 && TableRowSpans[i] > 0)
+            return (row, col);
+        for (var r = 0; r <= row; r++)
+        {
+            for (var c = 0; c <= col; c++)
+            {
+                var j = TableIndex(r, c);
+                if (j < 0 || j >= TableColSpans.Count || j >= TableRowSpans.Count) continue;
+                var cs = TableColSpans[j];
+                var rs = TableRowSpans[j];
+                if (cs <= 0 || rs <= 0) continue;
+                if (row >= r && row < r + rs && col >= c && col < c + cs)
+                    return (r, c);
+            }
+        }
+        return (row, col);
+    }
+
+    public (int R0, int C0, int R1, int C1) TableSpanBox(int row, int col)
+    {
+        var origin = ResolveTableCell(row, col);
+        var cs = Math.Max(1, GetTableColSpan(origin.Row, origin.Col));
+        var rs = Math.Max(1, GetTableRowSpan(origin.Row, origin.Col));
+        if (GetTableColSpan(origin.Row, origin.Col) <= 0 || GetTableRowSpan(origin.Row, origin.Col) <= 0)
+        {
+            origin = (row, col);
+            cs = 1;
+            rs = 1;
+        }
+        return (
+            origin.Row,
+            origin.Col,
+            Math.Min(TableRows - 1, origin.Row + rs - 1),
+            Math.Min(TableCols - 1, origin.Col + cs - 1));
+    }
+
+    public (int R0, int C0, int R1, int C1) ExpandTableRange(int r0, int c0, int r1, int c1)
+    {
+        EnsureTableSize();
+        r0 = Math.Clamp(r0, 0, TableRows - 1);
+        r1 = Math.Clamp(r1, 0, TableRows - 1);
+        c0 = Math.Clamp(c0, 0, TableCols - 1);
+        c1 = Math.Clamp(c1, 0, TableCols - 1);
+        if (r0 > r1) (r0, r1) = (r1, r0);
+        if (c0 > c1) (c0, c1) = (c1, c0);
+        var changed = true;
+        while (changed)
+        {
+            changed = false;
+            var nr0 = r0;
+            var nc0 = c0;
+            var nr1 = r1;
+            var nc1 = c1;
+            for (var r = r0; r <= r1; r++)
+            {
+                for (var c = c0; c <= c1; c++)
+                {
+                    var box = TableSpanBox(r, c);
+                    nr0 = Math.Min(nr0, box.R0);
+                    nc0 = Math.Min(nc0, box.C0);
+                    nr1 = Math.Max(nr1, box.R1);
+                    nc1 = Math.Max(nc1, box.C1);
+                }
+            }
+            if (nr0 != r0 || nc0 != c0 || nr1 != r1 || nc1 != c1)
+            {
+                r0 = nr0;
+                c0 = nc0;
+                r1 = nr1;
+                c1 = nc1;
+                changed = true;
+            }
+        }
+        return (r0, c0, r1, c1);
+    }
+
+    public bool TableCellsShareMerge(int r0, int c0, int r1, int c1)
+    {
+        var a = ResolveTableCell(r0, c0);
+        var b = ResolveTableCell(r1, c1);
+        return a.Row == b.Row && a.Col == b.Col;
+    }
+
+    public bool MergeTableCells(int r0, int c0, int r1, int c1)
+    {
+        EnsureTableSize();
+        var box = ExpandTableRange(r0, c0, r1, c1);
+        var rows = box.R1 - box.R0 + 1;
+        var cols = box.C1 - box.C0 + 1;
+        if (rows < 1 || cols < 1 || rows * cols < 2) return false;
+        UnmergeTableRange(box.R0, box.C0, box.R1, box.C1);
+
+        var text = "";
+        string? fill = null;
+        for (var r = box.R0; r <= box.R1; r++)
+        {
+            for (var c = box.C0; c <= box.C1; c++)
+            {
+                var i = TableIndex(r, c);
+                if (string.IsNullOrEmpty(text) && i >= 0 && i < TableCells.Count)
+                    text = TableCells[i] ?? "";
+                if (fill is null && i >= 0 && i < TableCellFills.Count)
+                    fill = TableCellFills[i];
+            }
+        }
+
+        for (var r = box.R0; r <= box.R1; r++)
+        {
+            for (var c = box.C0; c <= box.C1; c++)
+            {
+                var i = TableIndex(r, c);
+                if (r == box.R0 && c == box.C0)
+                {
+                    TableColSpans[i] = cols;
+                    TableRowSpans[i] = rows;
+                    if (i < TableCells.Count) TableCells[i] = text;
+                    if (i < TableCellFills.Count) TableCellFills[i] = fill;
+                }
+                else
+                {
+                    TableColSpans[i] = 0;
+                    TableRowSpans[i] = 0;
+                    if (i < TableCells.Count) TableCells[i] = "";
+                    if (i < TableCellFills.Count) TableCellFills[i] = null;
+                }
+            }
+        }
+        return true;
+    }
+
+    public bool MergeTableRight(int row, int col)
+    {
+        var box = TableSpanBox(row, col);
+        if (box.C1 + 1 >= TableCols) return false;
+        var next = TableSpanBox(box.R0, box.C1 + 1);
+        return MergeTableCells(box.R0, box.C0, box.R1, next.C1);
+    }
+
+    public bool MergeTableDown(int row, int col)
+    {
+        var box = TableSpanBox(row, col);
+        if (box.R1 + 1 >= TableRows) return false;
+        var next = TableSpanBox(box.R1 + 1, box.C0);
+        return MergeTableCells(box.R0, box.C0, next.R1, box.C1);
+    }
+
+    public bool CanMergeTableRight(int row, int col)
+        => TableSpanBox(row, col).C1 + 1 < TableCols;
+
+    public bool CanMergeTableDown(int row, int col)
+        => TableSpanBox(row, col).R1 + 1 < TableRows;
+
+    public bool UnmergeTableCell(int row, int col)
+    {
+        EnsureTableSize();
+        var origin = ResolveTableCell(row, col);
+        var cs = GetTableColSpan(origin.Row, origin.Col);
+        var rs = GetTableRowSpan(origin.Row, origin.Col);
+        if (cs <= 1 && rs <= 1) return false;
+        cs = Math.Max(1, cs);
+        rs = Math.Max(1, rs);
+        for (var r = origin.Row; r < origin.Row + rs && r < TableRows; r++)
+        {
+            for (var c = origin.Col; c < origin.Col + cs && c < TableCols; c++)
+            {
+                var i = TableIndex(r, c);
+                TableColSpans[i] = 1;
+                TableRowSpans[i] = 1;
+            }
+        }
+        return true;
+    }
+
+    public bool UnmergeTableRange(int r0, int c0, int r1, int c1)
+    {
+        var box = ExpandTableRange(r0, c0, r1, c1);
+        var any = false;
+        for (var r = box.R0; r <= box.R1; r++)
+        {
+            for (var c = box.C0; c <= box.C1; c++)
+                any |= UnmergeTableCell(r, c);
+        }
+        return any;
+    }
+
+    public bool IsTableCellMerged(int row, int col)
+    {
+        var box = TableSpanBox(row, col);
+        return box.R1 > box.R0 || box.C1 > box.C0;
+    }
+
+    private static void FitTableSpans(List<int> list, int count)
+    {
+        count = Math.Max(1, count);
+        while (list.Count < count)
+            list.Add(1);
+        if (list.Count > count)
+            list.RemoveRange(count, list.Count - count);
+    }
+
+    private void RepairTableSpans()
+    {
+        var n = TableRows * TableCols;
+        if (n <= 0) return;
+        var kept = new List<(int R, int C, int Rs, int Cs)>();
+        for (var r = 0; r < TableRows; r++)
+        {
+            for (var c = 0; c < TableCols; c++)
+            {
+                var i = TableIndex(r, c);
+                var cs = TableColSpans[i];
+                var rs = TableRowSpans[i];
+                if (cs <= 1 && rs <= 1) continue;
+                if (cs <= 0 || rs <= 0) continue;
+                kept.Add((r, c, Math.Min(rs, TableRows - r), Math.Min(cs, TableCols - c)));
+            }
+        }
+        for (var i = 0; i < n; i++)
+        {
+            TableColSpans[i] = 1;
+            TableRowSpans[i] = 1;
+        }
+        foreach (var m in kept)
+        {
+            if (m.Rs < 1 || m.Cs < 1 || m.Rs * m.Cs < 2) continue;
+            var free = true;
+            for (var r = m.R; r < m.R + m.Rs && free; r++)
+            {
+                for (var c = m.C; c < m.C + m.Cs; c++)
+                {
+                    var i = TableIndex(r, c);
+                    if (TableColSpans[i] != 1 || TableRowSpans[i] != 1)
+                    {
+                        free = false;
+                        break;
+                    }
+                }
+            }
+            if (!free) continue;
+            for (var r = m.R; r < m.R + m.Rs; r++)
+            {
+                for (var c = m.C; c < m.C + m.Cs; c++)
+                {
+                    var i = TableIndex(r, c);
+                    if (r == m.R && c == m.C)
+                    {
+                        TableColSpans[i] = m.Cs;
+                        TableRowSpans[i] = m.Rs;
+                    }
+                    else
+                    {
+                        TableColSpans[i] = 0;
+                        TableRowSpans[i] = 0;
+                    }
+                }
+            }
+        }
     }
 }

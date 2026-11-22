@@ -9,16 +9,16 @@ alwaysApply: true
 
 **주의:** 프로젝트관리(`project/`)는 기존 서버(`115.71.237.145`)에서만 운영한다. `dev/` 배포가 기존 서버(`/home/labelupdev` 등)로 가지 않게 한다. 서버 분리 요약은 `server-split.mdc` 참고.
 
-로컬 `dev/` ↔ 원격 `/home/uptube1` 가 1:1 대응이다.
-로컬 `dev/public/` ↔ 원격 `/home/uptube1/www/` (PHPS 문서루트).
-`.env` 는 덮어쓸 때 기존 API 키·SESSION_KEY·APP_URL을 유지한다. 원격 `www/.htaccess`는 호스팅용이라 덮지 않는다.
+로컬 `dev/` ↔ 원격 `/home/wwwroot/labelup` 가 1:1 대응이다.
+로컬 `dev/public/` ↔ 원격 `/home/wwwroot/labelup/www/` (nginx 문서루트).
+`.env` 는 이미 있으면 유지한다. `LABELUP_FORCE_ENV=1` 일 때만 재작성한다.
 
 ## 배포 대상 (서비스 전용)
 
-- URL: http://www.labelup.co.kr
-- SSH: `uptube1@115.41.222.123`
-- 서버 경로: `/home/uptube1` (문서루트 `www/`)
-- MySQL: `db01.phps.co.kr` / DB·USER `uptube1`
+- URL: http://labelup12.vps.phps.kr (도메인 전환 후 https://www.labelup.co.kr)
+- SSH: `root@115.71.237.69`
+- 서버 경로: `/home/wwwroot/labelup` (문서루트 `www/`)
+- MySQL: `127.0.0.1` / DB `uptube1` / USER `root`
 - 공통 설정: `dev/scripts/remote_config.py`
 - 배포 스크립트: `dev/scripts/deploy.py`
 - 원격 확인: `dev/scripts/test_remote.py`
@@ -33,7 +33,8 @@ python dev/scripts/deploy.py
 python dev/scripts/test_remote.py
 ```
 
-환경 변수 `LABELUP_SSH_PASSWORD`가 이미 설정되어 있으면 그대로 사용한다. 비밀번호를 저장소 파일에 쓰지 않는다.
+환경 변수 `LABELUP_SSH_PASSWORD`는 **새 VPS root 비밀번호**다. 이미 설정되어 있으면 그대로 사용한다. 비밀번호를 저장소 파일에 쓰지 않는다.
+기존 호스팅(`uptube1@115.41.222.123`)에는 `dev/`를 올리지 않는다.
 DB 비밀번호는 `LABELUP_DB_PASSWORD`(미설정 시 원격 `.env` 유지).
 
 ## 배포 후 테스트 (필수)

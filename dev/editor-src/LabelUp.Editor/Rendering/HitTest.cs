@@ -68,9 +68,68 @@ public static class HitTest
         if (o.Type != ObjectType.Table || o.TableRows < 1 || o.TableCols < 1) return null;
         var local = ToLocal(o, docX, docY);
         if (local.X < 0 || local.Y < 0 || local.X > o.Width || local.Y > o.Height) return null;
-        var col = Math.Clamp((int)(local.X / (o.Width / o.TableCols)), 0, o.TableCols - 1);
-        var row = Math.Clamp((int)(local.Y / (o.Height / o.TableRows)), 0, o.TableRows - 1);
-        return (row, col);
+        o.EnsureTableSize();
+        var col = EdgeIndex(o.TableColEdges(), local.X, o.TableCols);
+        var row = EdgeIndex(o.TableRowEdges(), local.Y, o.TableRows);
+        return o.ResolveTableCell(row, col);
+    }
+
+    /// <summary>
+    /// 표 안쪽 칸 나누는 선. 바깥 테두리는 표 전체 크기 손잡이가 맡으므로 빼 둔다.
+    /// Vertical=true 이면 세로선(열 너비), false 이면 가로선(행 높이). Index는 1부터 칸수-1.
+    /// </summary>
+    public static (bool Vertical, int Index)? HitTableGridLine(DesignObject o, float docX, float docY, float zoom, float extraMm = 0)
+    {
+        if (o.Type != ObjectType.Table || o.TableRows < 1 || o.TableCols < 1) return null;
+        o.EnsureTableSize();
+        var local = ToLocal(o, docX, docY);
+        var thresh = Math.Max(0.55f, 3.2f / Math.Max(0.2f, zoom)) + Math.Max(0, extraMm);
+        if (local.X < -thresh || local.Y < -thresh || local.X > o.Width + thresh || local.Y > o.Height + thresh)
+            return null;
+
+        (bool Vertical, int Index)? best = null;
+        var bestD = thresh;
+        var xs = o.TableColEdges();
+        var ys = o.TableRowEdges();
+        var row = EdgeIndex(ys, local.Y, o.TableRows);
+        var col = EdgeIndex(xs, local.X, o.TableCols);
+        if (o.TableCols > 1 && local.Y >= -thresh && local.Y <= o.Height + thresh)
+        {
+            for (var i = 1; i < o.TableCols; i++)
+            {
+                if (o.TableCellsShareMerge(row, i - 1, row, i)) continue;
+                var d = Math.Abs(local.X - xs[i]);
+                if (d <= bestD)
+                {
+                    bestD = d;
+                    best = (true, i);
+                }
+            }
+        }
+        if (o.TableRows > 1 && local.X >= -thresh && local.X <= o.Width + thresh)
+        {
+            for (var i = 1; i < o.TableRows; i++)
+            {
+                if (o.TableCellsShareMerge(i - 1, col, i, col)) continue;
+                var d = Math.Abs(local.Y - ys[i]);
+                if (d <= bestD)
+                {
+                    bestD = d;
+                    best = (false, i);
+                }
+            }
+        }
+        return best;
+    }
+
+    private static int EdgeIndex(float[] edges, float v, int count)
+    {
+        for (var i = 0; i < count; i++)
+        {
+            if (v <= edges[i + 1] || i == count - 1)
+                return i;
+        }
+        return Math.Clamp(count - 1, 0, count - 1);
     }
 
     public static SKPoint ToLocal(DesignObject o, float docX, float docY)

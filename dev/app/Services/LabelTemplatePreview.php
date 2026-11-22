@@ -363,20 +363,31 @@ final class LabelTemplatePreview
         $rows = max(1, (int) ($obj['tableRows'] ?? 2));
         $cols = max(1, (int) ($obj['tableCols'] ?? 2));
         $cells = is_array($obj['tableCells'] ?? null) ? $obj['tableCells'] : [];
+        $colSpans = is_array($obj['tableColSpans'] ?? null) ? $obj['tableColSpans'] : [];
+        $rowSpans = is_array($obj['tableRowSpans'] ?? null) ? $obj['tableRowSpans'] : [];
         $cw = $w / $cols;
         $ch = $h / $rows;
+        $line = $stroke === 'none' ? $fill : $stroke;
         $out = '<g>';
-        $out .= '<rect x="' . self::n($x) . '" y="' . self::n($y) . '" width="' . self::n($w) . '" height="' . self::n($h) . '" fill="#fff" stroke="' . ($stroke === 'none' ? $fill : $stroke) . '" stroke-width="0.2"/>';
-        $i = 0;
+        $out .= '<rect x="' . self::n($x) . '" y="' . self::n($y) . '" width="' . self::n($w) . '" height="' . self::n($h) . '" fill="#fff" stroke="' . $line . '" stroke-width="0.2"/>';
         for ($r = 0; $r < $rows; $r++) {
             for ($c = 0; $c < $cols; $c++) {
+                $i = $r * $cols + $c;
+                $cs = isset($colSpans[$i]) ? (int) $colSpans[$i] : 1;
+                $rs = isset($rowSpans[$i]) ? (int) $rowSpans[$i] : 1;
+                if ($cs <= 0 || $rs <= 0) {
+                    continue;
+                }
+                $cs = max(1, min($cs, $cols - $c));
+                $rs = max(1, min($rs, $rows - $r));
                 $cx = $x + $c * $cw;
                 $cy = $y + $r * $ch;
-                $out .= '<rect x="' . self::n($cx) . '" y="' . self::n($cy) . '" width="' . self::n($cw) . '" height="' . self::n($ch) . '" fill="none" stroke="' . ($stroke === 'none' ? $fill : $stroke) . '" stroke-width="0.15"/>';
+                $tw = $cw * $cs;
+                $th = $ch * $rs;
+                $out .= '<rect x="' . self::n($cx) . '" y="' . self::n($cy) . '" width="' . self::n($tw) . '" height="' . self::n($th) . '" fill="none" stroke="' . $line . '" stroke-width="0.15"/>';
                 $txt = trim((string) ($cells[$i] ?? ''));
-                $i++;
                 if ($txt !== '') {
-                    $out .= '<text x="' . self::n($cx + $cw / 2) . '" y="' . self::n($cy + $ch / 2) . '" fill="' . $fill . '" font-size="' . self::n(max(1.6, min($ch * 0.45, 2.6))) . '" text-anchor="middle" dominant-baseline="middle" font-family="Pretendard,sans-serif">' . self::xml($txt) . '</text>';
+                    $out .= '<text x="' . self::n($cx + $tw / 2) . '" y="' . self::n($cy + $th / 2) . '" fill="' . $fill . '" font-size="' . self::n(max(1.6, min($th * 0.45, 2.6))) . '" text-anchor="middle" dominant-baseline="middle" font-family="Pretendard,sans-serif">' . self::xml($txt) . '</text>';
                 }
             }
         }
