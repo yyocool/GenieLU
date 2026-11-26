@@ -132,10 +132,16 @@
 .shop-hero-copy p{margin:0 0 18px;font-size:14px;line-height:1.65;color:var(--muted);max-width:460px}
 .shop-hero-actions{display:flex;flex-wrap:wrap;gap:10px}
 .shop-hero-visual{border-radius:18px;overflow:hidden;border:1px solid var(--line);background:#fff}
-.shop-hero-visual img{width:100%;height:220px;object-fit:cover}
+.shop-hero-track{display:flex;height:220px;transition:transform .5s ease}
+.shop-hero-slide{flex:0 0 100%;min-width:100%;height:100%}
+.shop-hero-visual img,.shop-hero-slide img{width:100%;height:220px;object-fit:cover;display:block}
+.shop-hero-slide img{height:100%}
 .shop-hero-dots{display:flex;justify-content:center;gap:6px;margin-top:16px}
-.shop-hero-dots span{width:7px;height:7px;border-radius:50%;background:#d8d8e2}
-.shop-hero-dots span.is-active{width:18px;border-radius:5px;background:var(--accent)}
+.shop-hero-dots button{width:7px;height:7px;padding:0;border:0;border-radius:50%;background:#d8d8e2;cursor:pointer}
+.shop-hero-dots button.is-active{width:18px;border-radius:5px;background:var(--accent)}
+@media (prefers-reduced-motion:reduce){
+  .shop-hero-track{transition:none}
+}
 
 .shop-btn{
   display:inline-flex;align-items:center;justify-content:center;gap:6px;
@@ -1185,7 +1191,7 @@ body.lu-postcode-open{overflow:hidden}
      width:100% 만으로는 flex-basis:0 에 밀려 무시된다. */
   .shop-search{max-width:none;order:3;flex:1 0 100%;width:100%}
   .shop-hero-inner{grid-template-columns:1fr}
-  .shop-hero-visual img{height:180px}
+  .shop-hero-track,.shop-hero-visual img{height:180px}
   .shop-product-grid,.shop-spec-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
   .shop-detail{grid-template-columns:1fr;padding:20px;gap:22px}
   .shop-detail-gallery__frame{aspect-ratio:4/3;max-height:320px}

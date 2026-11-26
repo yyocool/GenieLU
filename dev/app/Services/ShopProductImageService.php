@@ -264,9 +264,13 @@ final class ShopProductImageService
             if (!in_array($ext, self::ALLOWED_EXT, true)) {
                 $ext = 'webp';
             }
+            if (!is_writable($dir)) {
+                $results[] = $fail('이미지 저장 폴더에 쓸 수 없습니다.');
+                continue;
+            }
             $filename = $prefix . date('YmdHis') . '_' . bin2hex(random_bytes(4)) . '.' . $ext;
             $dest = $dir . DIRECTORY_SEPARATOR . $filename;
-            if (!move_uploaded_file($tmp, $dest)) {
+            if (!@move_uploaded_file($tmp, $dest)) {
                 $results[] = $fail('서버에 파일을 저장하지 못했습니다.');
                 continue;
             }

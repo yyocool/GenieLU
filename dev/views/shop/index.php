@@ -6,7 +6,16 @@
 /** @var array<string, array<int, array<string, mixed>>> $materialGroups */
 /** @var array<int, array<string, mixed>> $featuredProducts */
 
-$hero = $banners[0] ?? null;
+$slides = [];
+foreach ($banners as $banner) {
+    if (!empty($banner['image_url'])) {
+        $slides[] = $banner;
+    }
+}
+$hero = $slides[0] ?? null;
+$heroTitle = (string) ($hero['title'] ?? '필요한 라벨지를 빠르고 쉽게 찾아보세요');
+$heroSub = (string) ($hero['subtitle'] ?? '다양한 규격과 재질의 라벨지를 검색하고, 바로 주문까지 진행할 수 있습니다.');
+$multiHero = count($slides) > 1;
 $categoryIcons = [
     'label-paper' => '▦',
     'thermal-paper' => '▤',
@@ -15,29 +24,35 @@ $categoryIcons = [
     'default' => '▧',
 ];
 ?>
-<section class="shop-hero">
+<section class="shop-hero" id="shopHero"<?= $multiHero ? ' data-shop-hero' : '' ?>>
   <div class="shop-hero-inner">
     <div class="shop-hero-copy">
       <span class="shop-hero-badge">🛒 라벨업 쇼핑몰</span>
-      <h1><?= e($hero['title'] ?? '필요한 라벨지를 빠르고 쉽게 찾아보세요') ?></h1>
-      <p><?= e($hero['subtitle'] ?? '다양한 규격과 재질의 라벨지를 검색하고, 바로 주문까지 진행할 수 있습니다.') ?></p>
+      <h1 id="shopHeroTitle"><?= e($heroTitle) ?></h1>
+      <p id="shopHeroSub"<?= $heroSub === '' ? ' hidden' : '' ?>><?= e($heroSub) ?></p>
       <div class="shop-hero-actions">
         <a class="shop-btn shop-btn--primary" href="<?= url('shop/products') ?>">라벨 검색하기</a>
         <a class="shop-btn shop-btn--outline" href="<?= url('shop/products') ?>?shape=rect">규격으로 찾기</a>
       </div>
     </div>
     <div class="shop-hero-visual">
-      <?php if ($hero && !empty($hero['image_url'])): ?>
-      <img src="<?= e($hero['image_url']) ?>" alt="">
+      <?php if ($slides !== []): ?>
+      <div class="shop-hero-track" id="shopHeroTrack">
+        <?php foreach ($slides as $slide): ?>
+        <div class="shop-hero-slide" data-title="<?= e((string) ($slide['title'] ?? '')) ?>" data-subtitle="<?= e((string) ($slide['subtitle'] ?? '')) ?>">
+          <img src="<?= e((string) $slide['image_url']) ?>" alt="<?= e((string) ($slide['title'] ?? '라벨 상품')) ?>">
+        </div>
+        <?php endforeach; ?>
+      </div>
       <?php else: ?>
       <img src="<?= asset('hero-tall-1.webp') ?>" alt="라벨 상품 미리보기">
       <?php endif; ?>
     </div>
   </div>
-  <?php if (count($banners) > 1): ?>
-  <div class="shop-hero-dots" aria-hidden="true">
-    <?php foreach ($banners as $i => $_): ?>
-    <span class="<?= $i === 0 ? 'is-active' : '' ?>"></span>
+  <?php if ($multiHero): ?>
+  <div class="shop-hero-dots" role="tablist" aria-label="배너">
+    <?php foreach ($slides as $i => $slide): ?>
+    <button type="button" role="tab" aria-label="<?= e((string) ($slide['title'] ?? (($i + 1) . '번째 배너'))) ?>" aria-selected="<?= $i === 0 ? 'true' : 'false' ?>" class="<?= $i === 0 ? 'is-active' : '' ?>"></button>
     <?php endforeach; ?>
   </div>
   <?php endif; ?>

@@ -699,6 +699,81 @@ function bindCategoryToggles() {
   });
 }
 
+function bindShopHero() {
+  const root = document.getElementById('shopHero');
+  if (!root || !root.hasAttribute('data-shop-hero')) return;
+  const track = document.getElementById('shopHeroTrack');
+  const slides = Array.from(root.querySelectorAll('.shop-hero-slide'));
+  const dots = Array.from(root.querySelectorAll('.shop-hero-dots button'));
+  const title = document.getElementById('shopHeroTitle');
+  const sub = document.getElementById('shopHeroSub');
+  if (!track || slides.length < 2) return;
+
+  let current = 0;
+  let timer = null;
+  const delay = 4000;
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function go(index) {
+    current = (index + slides.length) % slides.length;
+    track.style.transform = 'translate3d(' + (-current * 100) + '%,0,0)';
+    const slide = slides[current];
+    if (title) title.textContent = slide.dataset.title || '';
+    if (sub) {
+      const text = slide.dataset.subtitle || '';
+      sub.textContent = text;
+      sub.hidden = text === '';
+    }
+    dots.forEach((dot, i) => {
+      const on = i === current;
+      dot.classList.toggle('is-active', on);
+      dot.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+  }
+
+  function stop() {
+    if (timer !== null) {
+      clearInterval(timer);
+      timer = null;
+    }
+  }
+
+  function start() {
+    stop();
+    if (reduce) return;
+    timer = setInterval(() => go(current + 1), delay);
+  }
+
+  dots.forEach((dot, i) => {
+    dot.addEventListener('click', () => {
+      go(i);
+      start();
+    });
+  });
+
+  root.addEventListener('mouseenter', stop);
+  root.addEventListener('mouseleave', start);
+
+  let startX = 0;
+  root.addEventListener('touchstart', (e) => {
+    startX = e.changedTouches[0].clientX;
+    stop();
+  }, { passive: true });
+  root.addEventListener('touchend', (e) => {
+    const dx = e.changedTouches[0].clientX - startX;
+    if (Math.abs(dx) > 40) go(current + (dx < 0 ? 1 : -1));
+    start();
+  }, { passive: true });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) stop();
+    else start();
+  });
+
+  go(0);
+  start();
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   bindCategoryToggles();
   bindQtyControls();
@@ -708,5 +783,6 @@ document.addEventListener('DOMContentLoaded', () => {
   bindOptionSelects();
   bindAddCartButtons();
   bindCartPage();
+  bindShopHero();
   document.getElementById('shopOrderPrint')?.addEventListener('click', () => window.print());
 });
