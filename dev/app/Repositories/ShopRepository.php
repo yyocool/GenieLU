@@ -897,33 +897,30 @@ final class ShopRepository extends BaseModel
 
 
     public function updateOrder(int $id, array $data): void
-
     {
-
-        $this->execute(
-
-            'UPDATE shop_orders SET status=:status,payment_status=:payment_status,admin_memo=:admin_memo,carrier=:carrier,tracking_no=:tracking_no,updated_at=:now WHERE id=:id',
-
-            [
-
-                'status' => $data['status'],
-
-                'payment_status' => $data['payment_status'],
-
-                'admin_memo' => $data['admin_memo'] ?? '',
-
-                'carrier' => $data['carrier'] ?? '',
-
-                'tracking_no' => $data['tracking_no'] ?? '',
-
-                'now' => date('Y-m-d H:i:s'),
-
-                'id' => $id,
-
-            ]
-
-        );
-
+        $params = [
+            'status' => $data['status'],
+            'payment_status' => $data['payment_status'],
+            'admin_memo' => $data['admin_memo'] ?? '',
+            'carrier' => $data['carrier'] ?? '',
+            'tracking_no' => $data['tracking_no'] ?? '',
+            'now' => date('Y-m-d H:i:s'),
+            'id' => $id,
+        ];
+        $sql = 'UPDATE shop_orders SET status=:status,payment_status=:payment_status,admin_memo=:admin_memo,carrier=:carrier,tracking_no=:tracking_no,updated_at=:now';
+        $payload = $data['payment_payload'] ?? null;
+        if (is_string($payload) && $payload !== '') {
+            try {
+                $this->execute(
+                    $sql . ',payment_payload=:payment_payload WHERE id=:id',
+                    $params + ['payment_payload' => $payload]
+                );
+                return;
+            } catch (\Throwable) {
+                // payment_payload 컬럼이 없는 스키마에서는 상태만 저장한다.
+            }
+        }
+        $this->execute($sql . ' WHERE id=:id', $params);
     }
 
 

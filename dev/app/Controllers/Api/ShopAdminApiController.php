@@ -164,8 +164,8 @@ final class ShopAdminApiController extends BaseController
         $payload = request_json();
         $id = (int) ($payload['id'] ?? 0);
         try {
-            $this->shop->updateOrder($id, $payload);
-            $this->jsonSuccess(null, '주문 정보가 저장되었습니다.');
+            $message = $this->shop->updateOrder($id, $payload);
+            $this->jsonSuccess(null, $message);
         } catch (RuntimeException $e) {
             $this->jsonError($e->getMessage());
         }
@@ -187,11 +187,17 @@ final class ShopAdminApiController extends BaseController
         $this->guard();
         $payload = request_json();
         try {
-            $count = $this->shop->bulkUpdateOrders(
+            $result = $this->shop->bulkUpdateOrders(
                 is_array($payload['ids'] ?? null) ? $payload['ids'] : [],
                 $payload
             );
-            $this->jsonSuccess(['count' => $count], $count . '건이 처리되었습니다.');
+            $count = (int) ($result['count'] ?? 0);
+            $message = $count . '건이 처리되었습니다.';
+            $extra = trim((string) ($result['message'] ?? ''));
+            if ($extra !== '') {
+                $message .= ' ' . $extra;
+            }
+            $this->jsonSuccess(['count' => $count], $message);
         } catch (RuntimeException $e) {
             $this->jsonError($e->getMessage());
         }

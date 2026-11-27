@@ -132,7 +132,7 @@ $exportUrl = url('admin/shop/orders/export?' . http_build_query(array_filter($qu
         </td>
         <td>
           <strong><?= number_format((int) $row['total_amount']) ?><?= "\u{C6D0}" ?></strong>
-          <div class="admin-muted"><?= e(ShopAdminService::paymentStatusLabel((string) ($row['payment_status'] ?? ''))) ?></div>
+          <div class="admin-muted"><?= e(ShopAdminService::paymentStatusLabel((string) ($row['payment_status'] ?? ''))) ?><?php $payMethod = trim((string) ($row['payment_method'] ?? '')); if ($payMethod !== ''): ?> · <?= e($payMethod) ?><?php endif; ?></div>
         </td>
         <td><span class="admin-badge admin-badge--<?= e((string) $row['status']) ?>"><?= e(ShopAdminService::orderStatusLabel((string) $row['status'])) ?></span></td>
         <td>

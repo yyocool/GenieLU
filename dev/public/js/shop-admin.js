@@ -739,7 +739,12 @@ function buildOrderForm(row = {}) {
   html += `<div class="admin-field"><label>\uBC30\uC1A1\uBE44</label><input type="text" value="${Number(row.shipping_fee || 0).toLocaleString()}\uC6D0" readonly></div>`;
   html += `<div class="admin-field"><label>\uD560\uC778</label><input type="text" value="${Number(row.discount_amount || 0).toLocaleString()}\uC6D0" readonly></div>`;
   html += `<div class="admin-field"><label>\uACB0\uC81C\uAE08\uC561</label><input type="text" value="${Number(row.total_amount || 0).toLocaleString()}\uC6D0" readonly></div>`;
+  html += `<div class="admin-field"><label>\uACB0\uC81C\uC218\uB2E8</label><input type="text" value="${escHtml(row.payment_method || '-')}" readonly></div>`;
+  html += `<div class="admin-field"><label>\uACB0\uC81C\uC0AC</label><input type="text" value="${escHtml(row.payment_provider === 'toss' ? '\uD1A0\uC2A4\uD398\uC774\uBA3C\uCE20' : (row.payment_provider || '-'))}" readonly></div>`;
   html += `</div>`;
+  if (row.payment_key) {
+    html += `<p class="admin-muted">\uCDE8\uC18C \uB610\uB294 \uD658\uBD88\uB85C \uC800\uC7A5\uD558\uBA74 \uD1A0\uC2A4\uD398\uC774\uBA3C\uCE20\uC5D0\uC11C \uACB0\uC81C\uB97C \uC870\uD68C\uD558\uACE0, \uCE74\uB4DC\uACB0\uC81C(\uCE74\uB4DC\uB85C \uC2B9\uC778\uB41C \uAC04\uD3B8\uACB0\uC81C \uD3EC\uD568)\uC774\uBA74 \uACB0\uC81C \uCDE8\uC18C\uAE4C\uC9C0 \uC9C4\uD589\uD569\uB2C8\uB2E4.</p>`;
+  }
   html += `<table class="admin-table admin-order-items"><thead><tr><th>\uC0C1\uD488\uBA85</th><th>\uC635\uC158</th><th>SKU</th><th>\uC218\uB7C9</th><th>\uB2E8\uAC00</th><th>\uAE08\uC561</th></tr></thead><tbody>${itemRows}</tbody></table>`;
   html += '<div class="admin-order-detail__grid">';
   html += shopField('\uC8FC\uBB38\uC0C1\uD0DC', 'status', row.status || 'pending', 'select', {
@@ -987,6 +992,17 @@ function openShopModal(entity, row = {}) {
     ? '주문 상세'
     : ((row.id ? '수정' : '등록') + ' — ' + (labels[entity] || entity));
   form.dataset.entity = entity;
+  if (entity === 'order') {
+    form.dataset.orderPay = JSON.stringify({
+      status: row.status || '',
+      payment_status: row.payment_status || '',
+      payment_key: row.payment_key || '',
+      payment_method: row.payment_method || '',
+      payment_provider: row.payment_provider || '',
+    });
+  } else {
+    delete form.dataset.orderPay;
+  }
   form.innerHTML = buildShopForm(entity, row);
   modal.hidden = false;
 
@@ -1279,14 +1295,32 @@ if (shopForm) {
         data.image_path = categoryImagePath || document.getElementById('shopCategoryImagePath')?.value || '';
       } else if (entity === 'spec') {
         data.image_path = specImagePath || document.getElementById('shopSpecImagePath')?.value || '';
+      } else if (entity === 'order' && orderNeedsTossCancelConfirm(shopForm.dataset.orderPay, data)) {
+        if (!confirm('이 주문은 토스페이먼츠로 결제되어 있습니다. 취소하면 토스에서 결제 상태를 확인한 뒤, 카드결제인 경우 결제 취소까지 진행합니다. 계속할까요?')) {
+          return;
+        }
       }
-      await ShopAPI.post(endpoints.save, data);
-      if (typeof showAdminAlert === 'function') showAdminAlert('저장되었습니다.', 'success');
+      const saved = await ShopAPI.post(endpoints.save, data);
+      const savedMsg = entity === 'order' && saved.message ? saved.message : '저장되었습니다.';
+      if (typeof showAdminAlert === 'function') showAdminAlert(savedMsg, 'success');
       setTimeout(() => location.reload(), 500);
     } catch (err) {
       if (typeof showAdminAlert === 'function') showAdminAlert(err.message, 'error');
     }
   });
+}
+
+function orderNeedsTossCancelConfirm(raw, data) {
+  let origin = {};
+  try { origin = JSON.parse(raw || '{}'); } catch (_) { origin = {}; }
+  const nextStatus = String(data.status || '');
+  const nextPay = String(data.payment_status || '');
+  const cancelling = nextStatus === 'cancelled' || nextStatus === 'refunded' || nextPay === 'refunded';
+  if (!cancelling) return false;
+  if (String(origin.payment_status || '') !== 'paid') return false;
+  if (!origin.payment_key) return false;
+  const provider = String(origin.payment_provider || '');
+  return provider === '' || provider === 'toss';
 }
 
 function selectedOrderIds() {
@@ -1326,11 +1360,11 @@ function bindOrderDesk() {
       } else if (status === 'preparing' || status === 'delivered') {
         payload.payment_status = 'paid';
       } else if (status === 'cancelled') {
-        if (!confirm('\uC120\uD0DD\uD55C \uC8FC\uBB38\uC744 \uCDE8\uC18C \uCC98\uB9AC\uD560\uAE4C\uC694?')) return;
+        if (!confirm('선택한 주문을 취소할까요?\n토스로 결제된 카드결제 건은 결제 상태를 확인한 뒤 결제 취소까지 진행합니다.')) return;
       }
       try {
-        await ShopAPI.post(SHOP_ENDPOINTS.order.bulk, payload);
-        if (typeof showAdminAlert === 'function') showAdminAlert('\uCC98\uB9AC\uB418\uC5C8\uC2B5\uB2C8\uB2E4.', 'success');
+        const res = await ShopAPI.post(SHOP_ENDPOINTS.order.bulk, payload);
+        if (typeof showAdminAlert === 'function') showAdminAlert(res.message || '\uCC98\uB9AC\uB418\uC5C8\uC2B5\uB2C8\uB2E4.', 'success');
         setTimeout(() => location.reload(), 400);
       } catch (err) {
         if (typeof showAdminAlert === 'function') showAdminAlert(err.message, 'error');

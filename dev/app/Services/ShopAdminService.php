@@ -648,14 +648,17 @@ final class ShopAdminService
 
     /**
      * @param array<int, int> $ids
+     * @return array{count:int,message:string}
      */
-    public function bulkUpdateOrders(array $ids, array $data): int
+    public function bulkUpdateOrders(array $ids, array $data): array
     {
         $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
         if ($ids === []) {
             throw new RuntimeException('선택된 주문이 없습니다.');
         }
         $updated = 0;
+        $tossCancelled = 0;
+        $tossSkipped = 0;
         foreach ($ids as $id) {
             $current = $this->repo->findAdminOrder($id);
             if (!$current) {
@@ -677,14 +680,28 @@ final class ShopAdminService
             if ($payload['status'] === 'shipping' && $payload['tracking_no'] === '') {
                 throw new RuntimeException('배송중 처리 시 송장번호가 필요합니다.');
             }
+            $resolved = $this->resolveTossCardCancel($current, $payload['status'], $payload['payment_status']);
+            $payload['payment_status'] = $resolved['payment_status'];
+            if ($resolved['payment_payload'] !== null) {
+                $payload['payment_payload'] = $resolved['payment_payload'];
+            }
             $this->repo->updateOrder($id, $payload);
             $this->notifyOrderStatusChange($current, $payload['status'], $payload['tracking_no']);
             if ($payload['payment_status'] === 'paid' && (string) ($current['payment_status'] ?? '') !== 'paid') {
                 (new ShopService())->grantPurchasedInk($id);
             }
+            if (!empty($resolved['toss_cancelled'])) {
+                $tossCancelled++;
+            }
+            if (!empty($resolved['toss_skipped'])) {
+                $tossSkipped++;
+            }
             $updated++;
         }
-        return $updated;
+        return [
+            'count' => $updated,
+            'message' => $this->bulkCancelMessage($tossCancelled, $tossSkipped),
+        ];
     }
 
     /** @return array<int, array<string, mixed>> */
@@ -693,7 +710,7 @@ final class ShopAdminService
         return $this->repo->shippingOrders();
     }
 
-    public function updateOrder(int $id, array $data): void
+    public function updateOrder(int $id, array $data): string
     {
         if ($id <= 0) {
             throw new RuntimeException('잘못된 요청입니다.');
@@ -704,18 +721,143 @@ final class ShopAdminService
         if ($status === 'shipping' && $tracking === '') {
             throw new RuntimeException('배송중 처리 시 송장번호가 필요합니다.');
         }
-        $this->repo->updateOrder($id, [
+        $payStatus = (string) ($data['payment_status'] ?? 'pending');
+        $resolved = $this->resolveTossCardCancel($before ?? [], $status, $payStatus);
+        $payStatus = $resolved['payment_status'];
+        $update = [
             'status' => $status,
-            'payment_status' => (string) ($data['payment_status'] ?? 'pending'),
+            'payment_status' => $payStatus,
             'admin_memo' => trim((string) ($data['admin_memo'] ?? '')),
             'carrier' => trim((string) ($data['carrier'] ?? '')),
             'tracking_no' => $tracking,
-        ]);
+        ];
+        if ($resolved['payment_payload'] !== null) {
+            $update['payment_payload'] = $resolved['payment_payload'];
+        }
+        $this->repo->updateOrder($id, $update);
         $this->notifyOrderStatusChange($before, $status, $tracking);
-        $payStatus = (string) ($data['payment_status'] ?? 'pending');
         if ($payStatus === 'paid' && (string) ($before['payment_status'] ?? '') !== 'paid') {
             (new ShopService())->grantPurchasedInk($id);
         }
+        return $this->orderSaveMessage($status, $resolved);
+    }
+
+    /**
+     * 결제완료된 토스 주문은 취소·환불 시 결제를 조회하고, 카드결제면 토스 취소 API를 호출한다.
+     * 토스 취소가 실패하면 주문 상태는 바꾸지 않는다.
+     *
+     * @param array<string, mixed> $current
+     * @return array{payment_status:string,payment_payload:?string,toss_cancelled:bool,toss_already:bool,toss_skipped:bool,toss_method:string}
+     */
+    private function resolveTossCardCancel(array $current, string $newStatus, string $paymentStatus): array
+    {
+        $result = [
+            'payment_status' => $paymentStatus,
+            'payment_payload' => null,
+            'toss_cancelled' => false,
+            'toss_already' => false,
+            'toss_skipped' => false,
+            'toss_method' => '',
+        ];
+        $cancelRequested = in_array($newStatus, ['cancelled', 'refunded'], true) || $paymentStatus === 'refunded';
+        if (!$cancelRequested || $current === []) {
+            return $result;
+        }
+
+        $currentPay = (string) ($current['payment_status'] ?? '');
+        if ($currentPay === 'refunded') {
+            $result['payment_status'] = 'refunded';
+            return $result;
+        }
+        if ($currentPay !== 'paid') {
+            return $result;
+        }
+
+        $paymentKey = trim((string) ($current['payment_key'] ?? ''));
+        $provider = strtolower(trim((string) ($current['payment_provider'] ?? '')));
+        if ($paymentKey === '' || ($provider !== '' && $provider !== 'toss')) {
+            return $result;
+        }
+
+        try {
+            $cancel = (new TossPaymentsService())->cancelCardPayment($paymentKey, '관리자 주문 취소');
+        } catch (RuntimeException $e) {
+            $orderNo = trim((string) ($current['order_no'] ?? ''));
+            $prefix = $orderNo !== '' ? $orderNo . ' ' : '';
+            throw new RuntimeException($prefix . '토스 카드결제 취소에 실패해 주문을 취소하지 않았습니다. ' . $e->getMessage());
+        }
+
+        $result['toss_method'] = (string) ($cancel['method'] ?? '');
+        if (!empty($cancel['skipped'])) {
+            $result['toss_skipped'] = true;
+            return $result;
+        }
+
+        $result['payment_status'] = 'refunded';
+        $result['toss_cancelled'] = true;
+        $result['toss_already'] = !empty($cancel['already']);
+        $payment = is_array($cancel['payment'] ?? null) ? $cancel['payment'] : [];
+        $result['payment_payload'] = $this->mergeTossCancelPayload(
+            isset($current['payment_payload']) ? (string) $current['payment_payload'] : null,
+            $payment
+        );
+        return $result;
+    }
+
+    /** @param array<string, mixed> $payment */
+    private function mergeTossCancelPayload(?string $existing, array $payment): string
+    {
+        $base = [];
+        if ($existing !== null && $existing !== '') {
+            $decoded = json_decode($existing, true);
+            if (is_array($decoded)) {
+                $base = $decoded;
+            }
+        }
+        $base['status'] = $payment['status'] ?? ($base['status'] ?? 'CANCELED');
+        $base['balanceAmount'] = $payment['balanceAmount'] ?? 0;
+        $base['cancel'] = [
+            'status' => $payment['status'] ?? 'CANCELED',
+            'balanceAmount' => $payment['balanceAmount'] ?? 0,
+            'cancels' => $payment['cancels'] ?? null,
+            'canceledAt' => date('c'),
+        ];
+        $encoded = json_encode($base, JSON_UNESCAPED_UNICODE);
+        return is_string($encoded) ? $encoded : (string) $existing;
+    }
+
+    /** @param array{toss_cancelled?:bool,toss_already?:bool,toss_skipped?:bool,toss_method?:string,payment_status?:string} $resolved */
+    private function orderSaveMessage(string $newStatus, array $resolved): string
+    {
+        $cancelling = in_array($newStatus, ['cancelled', 'refunded'], true)
+            || (($resolved['payment_status'] ?? '') === 'refunded');
+        if (!empty($resolved['toss_cancelled'])) {
+            if (!empty($resolved['toss_already'])) {
+                return '토스 결제는 이미 취소된 상태여서 결제상태를 환불완료로 맞췄습니다.';
+            }
+            return '토스 카드결제를 취소하고 결제상태를 환불완료로 저장했습니다.';
+        }
+        if (!empty($resolved['toss_skipped'])) {
+            $method = trim((string) ($resolved['toss_method'] ?? ''));
+            $label = $method !== '' ? $method : '카드 외 결제';
+            return '주문 상태는 변경했지만, 토스 조회 결과 ' . $label . ' 결제이므로 결제 취소는 진행하지 않았습니다.';
+        }
+        if ($cancelling && in_array($newStatus, ['cancelled', 'refunded'], true)) {
+            return '주문이 취소되었습니다.';
+        }
+        return '주문 정보가 저장되었습니다.';
+    }
+
+    private function bulkCancelMessage(int $tossCancelled, int $tossSkipped): string
+    {
+        $parts = [];
+        if ($tossCancelled > 0) {
+            $parts[] = '토스 카드결제 ' . $tossCancelled . '건을 취소했습니다.';
+        }
+        if ($tossSkipped > 0) {
+            $parts[] = '카드결제가 아닌 ' . $tossSkipped . '건은 토스 결제 취소를 하지 않았습니다.';
+        }
+        return implode(' ', $parts);
     }
 
     /** @param array<string, mixed>|null $before */

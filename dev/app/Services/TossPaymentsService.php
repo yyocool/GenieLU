@@ -213,7 +213,150 @@ final class TossPaymentsService
         if ($paymentKey === '') {
             throw new RuntimeException('paymentKey가 없습니다.');
         }
-        return $this->request('GET', '/v1/payments/' . rawurlencode($paymentKey));
+        return $this->requestWithFallback('GET', '/v1/payments/' . rawurlencode($paymentKey))['body'];
+    }
+
+    /**
+     * 토스 결제를 조회한 뒤, 카드(카드로 승인된 간편결제 포함)이면 전액 취소한다.
+     * 카드결제가 아니면 취소하지 않고 skipped 로 돌려준다.
+     * 이미 취소된 결제는 추가 취소 없이 already 로 돌려준다.
+     *
+     * @return array{skipped:bool,already:bool,method:string,payment:array<string,mixed>}
+     */
+    public function cancelCardPayment(string $paymentKey, string $cancelReason = '관리자 주문 취소'): array
+    {
+        $paymentKey = trim($paymentKey);
+        if ($paymentKey === '') {
+            throw new RuntimeException('결제 키가 없어 토스 결제를 조회할 수 없습니다.');
+        }
+
+        $found = $this->requestWithFallback('GET', '/v1/payments/' . rawurlencode($paymentKey));
+        $payment = $found['body'];
+        $method = trim((string) ($payment['method'] ?? ''));
+        if (!$this->isCardSettlement($payment)) {
+            return [
+                'skipped' => true,
+                'already' => false,
+                'method' => $method,
+                'payment' => $payment,
+            ];
+        }
+
+        $status = (string) ($payment['status'] ?? '');
+        $balance = (int) ($payment['balanceAmount'] ?? 0);
+        if ($status === 'CANCELED' || ($status === 'PARTIAL_CANCELED' && $balance <= 0)) {
+            return [
+                'skipped' => false,
+                'already' => true,
+                'method' => $method,
+                'payment' => $payment,
+            ];
+        }
+        if (!in_array($status, ['DONE', 'PARTIAL_CANCELED'], true)) {
+            throw new RuntimeException('토스 결제 상태가 취소할 수 있는 상태가 아닙니다. (' . ($status !== '' ? $status : 'unknown') . ')');
+        }
+
+        $reason = trim($cancelReason);
+        if ($reason === '') {
+            $reason = '관리자 주문 취소';
+        }
+        $body = ['cancelReason' => mb_substr($reason, 0, 200)];
+        $total = (int) ($payment['totalAmount'] ?? 0);
+        if ($status === 'PARTIAL_CANCELED' && $balance > 0 && ($total <= 0 || $balance < $total)) {
+            $body['cancelAmount'] = $balance;
+        }
+
+        try {
+            $cancelled = $this->request(
+                'POST',
+                '/v1/payments/' . rawurlencode($paymentKey) . '/cancel',
+                $body,
+                $found['secret']
+            );
+        } catch (RuntimeException $e) {
+            if ($this->isAlreadyCanceled($e)) {
+                $payment['status'] = 'CANCELED';
+                return [
+                    'skipped' => false,
+                    'already' => true,
+                    'method' => $method,
+                    'payment' => $payment,
+                ];
+            }
+            throw $e;
+        }
+
+        return [
+            'skipped' => false,
+            'already' => false,
+            'method' => trim((string) ($cancelled['method'] ?? $method)),
+            'payment' => $cancelled,
+        ];
+    }
+
+    /** @param array<string, mixed> $payment */
+    private function isCardSettlement(array $payment): bool
+    {
+        $method = trim((string) ($payment['method'] ?? ''));
+        if ($method === '카드' || str_contains($method, '카드')) {
+            return true;
+        }
+        if ($method !== '간편결제') {
+            return false;
+        }
+        $card = $payment['card'] ?? null;
+        return is_array($card) && $card !== [];
+    }
+
+    private function isAlreadyCanceled(RuntimeException $e): bool
+    {
+        $msg = $e->getMessage();
+        return str_contains($msg, 'ALREADY_CANCELED_PAYMENT')
+            || str_contains($msg, 'ALREADY_REFUND_PAYMENT');
+    }
+
+    /**
+     * 위젯 시크릿과 API 시크릿 중 결제에 맞는 키로 요청한다.
+     *
+     * @param array<string, mixed>|null $body
+     * @return array{body:array<string,mixed>,secret:string}
+     */
+    private function requestWithFallback(string $method, string $path, ?array $body = null): array
+    {
+        $keys = array_values(array_unique(array_filter(
+            [$this->secretKey(), $this->apiSecretKey()],
+            static fn (string $key): bool => $key !== ''
+        )));
+        if ($keys === []) {
+            throw new RuntimeException('토스페이먼츠 시크릿 키가 설정되지 않았습니다.');
+        }
+
+        $first = null;
+        foreach ($keys as $key) {
+            try {
+                return [
+                    'body' => $this->request($method, $path, $body, $key),
+                    'secret' => $key,
+                ];
+            } catch (RuntimeException $e) {
+                $first ??= $e;
+                if (!$this->isSecretMismatch($e)) {
+                    throw $e;
+                }
+            }
+        }
+        throw $first ?? new RuntimeException('토스페이먼츠 요청에 실패했습니다.');
+    }
+
+    private function isSecretMismatch(RuntimeException $e): bool
+    {
+        $msg = $e->getMessage();
+        foreach (['UNAUTHORIZED_KEY', 'INVALID_API_KEY', 'FORBIDDEN_REQUEST', 'NOT_FOUND_PAYMENT', 'INCORRECT_BASIC_AUTH_FORMAT'] as $code) {
+            if (str_contains($msg, $code)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static function methodLabel(array $payment): string
