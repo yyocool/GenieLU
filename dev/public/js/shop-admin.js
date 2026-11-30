@@ -725,8 +725,15 @@ function buildOrderForm(row = {}) {
     ? items.map((it) => `<tr><td>${escHtml(it.product_name)}</td><td>${escHtml(it.option_name || '-')}</td><td>${escHtml(it.sku)}</td><td>${Number(it.qty || 0)}</td><td>${Number(it.unit_price || 0).toLocaleString()}</td><td>${Number(it.line_total || 0).toLocaleString()}</td></tr>`).join('')
     : '<tr><td colspan="6">\uC0C1\uD488 \uC815\uBCF4\uAC00 \uC5C6\uC2B5\uB2C8\uB2E4.</td></tr>';
   const carriers = (window.SHOP_ORDER_META && window.SHOP_ORDER_META.carriers) || ['CJ\uB300\uD55C\uD1B5\uC6B4', '\uC6B0\uCCB4\uAD6D\uD0DD\uBC30', '\uD55C\uC9C4\uD0DD\uBC30', '\uB86F\uB370\uD0DD\uBC30', '\uB85C\uC820\uD0DD\uBC30'];
+  const alreadyCancelled = row.status === 'cancelled' || row.status === 'refunded';
   let html = `<input type="hidden" name="id" value="${row.id || 0}">`;
   html += `<div class="admin-order-detail">`;
+  if (row.id && alreadyCancelled) {
+    html += `<div class="admin-order-cancelbar admin-order-cancelbar--done"><div><strong>\uCDE8\uC18C\uB41C \uC8FC\uBB38</strong><p>\uC774\uBBF8 \uCDE8\uC18C \uB610\uB294 \uD658\uBD88 \uCC98\uB9AC\uB41C \uC8FC\uBB38\uC785\uB2C8\uB2E4.</p></div></div>`;
+  } else if (row.id) {
+    html += `<div class="admin-order-cancelbar"><div><strong>\uC8FC\uBB38 \uCDE8\uC18C</strong><p>\uCE74\uB4DC\uACB0\uC81C\uB294 \uD1A0\uC2A4\uD398\uC774\uBA3C\uCE20 \uACB0\uC81C \uCDE8\uC18C\uAE4C\uC9C0 \uD568\uAED8 \uC9C4\uD589\uB429\uB2C8\uB2E4.</p></div>`;
+    html += `<button type="button" class="admin-btn admin-btn--danger-solid js-order-cancel-now">\uC8FC\uBB38 \uCDE8\uC18C</button></div>`;
+  }
   html += `<div class="admin-order-detail__grid">`;
   html += `<div class="admin-field"><label>\uC8FC\uBB38\uBC88\uD638</label><input type="text" value="${escHtml(row.order_no || '')}" readonly></div>`;
   html += `<div class="admin-field"><label>\uC8FC\uBB38\uC77C\uC2DC</label><input type="text" value="${escHtml((row.created_at || '').replace('T', ' ').slice(0, 16))}" readonly></div>`;
@@ -992,6 +999,11 @@ function openShopModal(entity, row = {}) {
     ? '주문 상세'
     : ((row.id ? '수정' : '등록') + ' — ' + (labels[entity] || entity));
   form.dataset.entity = entity;
+  const dismiss = document.getElementById('shopModalDismiss');
+  const cancelFoot = modal.querySelector('.admin-modal-foot .js-order-cancel-now');
+  const orderDone = entity === 'order' && (row.status === 'cancelled' || row.status === 'refunded');
+  if (dismiss) dismiss.textContent = entity === 'order' ? '닫기' : '취소';
+  if (cancelFoot) cancelFoot.hidden = entity !== 'order' || !row.id || orderDone;
   if (entity === 'order') {
     form.dataset.orderPay = JSON.stringify({
       status: row.status || '',
@@ -1309,6 +1321,35 @@ if (shopForm) {
     }
   });
 }
+
+async function cancelOpenOrder() {
+  const form = document.getElementById('shopModalForm');
+  if (!form || form.dataset.entity !== 'order') return;
+  const data = collectFormData(form);
+  data.status = 'cancelled';
+  const toss = orderNeedsTossCancelConfirm(form.dataset.orderPay, data);
+  const message = toss
+    ? '이 주문을 취소할까요?\n토스 카드결제라면 결제 상태를 확인한 뒤 결제 취소까지 진행합니다.'
+    : '이 주문을 취소할까요?';
+  if (!confirm(message)) return;
+  const buttons = document.querySelectorAll('.js-order-cancel-now');
+  buttons.forEach((btn) => { btn.disabled = true; });
+  try {
+    const saved = await ShopAPI.post(SHOP_ENDPOINTS.order.save, data);
+    if (typeof showAdminAlert === 'function') showAdminAlert(saved.message || '주문이 취소되었습니다.', 'success');
+    setTimeout(() => location.reload(), 500);
+  } catch (err) {
+    buttons.forEach((btn) => { btn.disabled = false; });
+    if (typeof showAdminAlert === 'function') showAdminAlert(err.message, 'error');
+  }
+}
+
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('.js-order-cancel-now');
+  if (!btn || btn.disabled) return;
+  e.preventDefault();
+  cancelOpenOrder();
+});
 
 function orderNeedsTossCancelConfirm(raw, data) {
   let origin = {};

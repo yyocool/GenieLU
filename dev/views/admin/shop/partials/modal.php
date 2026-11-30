@@ -7,7 +7,8 @@
     </div>
     <form id="shopModalForm" class="admin-modal-body"></form>
     <div class="admin-modal-foot">
-      <button type="button" class="admin-btn js-shop-modal-close">취소</button>
+      <button type="button" class="admin-btn admin-btn--danger-solid js-order-cancel-now" hidden>주문 취소</button>
+      <button type="button" class="admin-btn js-shop-modal-close" id="shopModalDismiss">취소</button>
       <button type="submit" form="shopModalForm" class="admin-btn admin-btn--primary">저장</button>
     </div>
   </div>
