@@ -186,7 +186,8 @@ public static class DocumentRenderer
         bool drawShapeEdge = true,
         string? skipObjectId = null,
         bool paintBackground = true,
-        bool clipObjects = true)
+        bool clipObjects = true,
+        bool omitSpecBackgrounds = false)
     {
         var w = widthMm ?? doc.WidthMm;
         var h = heightMm ?? doc.HeightMm;
@@ -236,6 +237,8 @@ public static class DocumentRenderer
         {
             // 캔버스에서 바로 고치고 있는 글상자는 HTML 편집기가 같은 자리에 글을 얹으므로 건너뛴다.
             if (skipObjectId is not null && obj.Id == skipObjectId) continue;
+            // 용지 규격에 박아 둔 배경은 미리보기·편집 화면용. 실제 인쇄물에는 포함하지 않는다.
+            if (omitSpecBackgrounds && obj.IsSpecBackground) continue;
             DrawObject(canvas, obj, resolve);
         }
 
@@ -2954,7 +2957,8 @@ public static class DocumentRenderer
         bool drawCutLines = false,
         bool paintPaperColor = true,
         float printScaleXPct = 100f,
-        float printScaleYPct = 100f)
+        float printScaleYPct = 100f,
+        bool omitSpecBackgrounds = false)
     {
         doc.EnsureStructure();
         pageIndex = Math.Clamp(pageIndex, 0, doc.Pages.Count - 1);
@@ -3005,7 +3009,8 @@ public static class DocumentRenderer
                 heightMm: slot.H,
                 drawCutLines: drawCutLines,
                 drawShapeEdge: false,
-                paintBackground: paintPaperColor);
+                paintBackground: paintPaperColor,
+                omitSpecBackgrounds: omitSpecBackgrounds);
             // 규격 SVG가 곧 칼선인 용지(형태 '맞춤')는 DrawCell 안에서 SVG를 제 선으로 이미 그렸다.
             // 여기서 빨간 기본 외곽을 또 그리면 같은 자리에 두 겹이 되고, 그 외곽은 선 굵기까지
             // 합친 테두리라 실제 칼선보다 바깥으로 번져 자리 맞춤을 방해한다.

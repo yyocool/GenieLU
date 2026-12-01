@@ -282,10 +282,17 @@
             var c = ColorUtil.Parse(paper.LabelColor);
             // 흰색에 가까우면 어차피 인쇄해도 티가 나지 않으므로 색이 없는 것으로 본다.
             var hasColor = c.Alpha != 0 && (c.Red < 250 || c.Green < 250 || c.Blue < 250);
+            var hasSpecBg = Session.Document.Pages.Any(p =>
+                p.Cells.Any(c => c.Objects.Any(o => o.IsSpecBackground)));
+            var specBgNote = hasSpecBg
+                ? "규격에 박아 둔 배경 그림은 미리보기에만 보이고 프린터로는 나가지 않습니다. "
+                : "";
             if (hasDesign && hasColor)
-                return "라벨지 바탕색과 미리 인쇄된 디자인은 종이에 이미 있어 인쇄되지 않습니다.";
+                return specBgNote + "라벨지 바탕색과 미리 인쇄된 디자인은 종이에 이미 있어 인쇄되지 않습니다.";
             if (hasDesign)
-                return "미리 인쇄된 라벨지 디자인은 종이에 이미 있어 인쇄되지 않습니다.";
+                return specBgNote + "미리 인쇄된 라벨지 디자인은 종이에 이미 있어 인쇄되지 않습니다.";
+            if (hasSpecBg)
+                return specBgNote.Trim();
             return hasColor
                 ? "라벨지 바탕색은 종이에 이미 있어 인쇄되지 않습니다."
                 : null;
@@ -367,7 +374,8 @@
                     drawCutLines: _printCutLines,
                     paintPaperColor: false,
                     printScaleXPct: Calib.ScaleXPct,
-                    printScaleYPct: Calib.ScaleYPct));
+                    printScaleYPct: Calib.ScaleYPct,
+                    omitSpecBackgrounds: true));
             }
             if (pages.Count == 0 || pages.All(p => p.Length == 0))
             {
@@ -404,7 +412,8 @@
                 Session.Document, _page, 300f, _ox, _oy,
                 (global, obj) => Session.ResolveObjectText(obj, global, clock),
                 drawCutLines: _printCutLines,
-                paintPaperColor: false);
+                paintPaperColor: false,
+                omitSpecBackgrounds: true);
             await Export.DownloadPngAsync(bytes, Sanitize(Session.Document.Name) + "-print.png");
             Session.Status = _printCutLines
                 ? "PDF용 PNG를 저장했습니다 · 칼선 포함(테스트용)"
