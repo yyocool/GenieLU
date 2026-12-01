@@ -17,6 +17,7 @@
 @inject NavigationManager Nav
 @inject HttpClient Http
 @inject IJSRuntime Js
+@inject EditorApiOptions Api
 @implements IDisposable
 
 <div class="ed @(Session.TopBarPinned ? "is-topbar-pinned" : "is-topbar-auto") @(_canvasReady ? null : "is-booting")"
@@ -665,10 +666,46 @@
     private string ResolvePublicUrl(string src)
     {
         if (string.IsNullOrWhiteSpace(src)) return src;
-        if (src.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) return src;
+        if (src.StartsWith("data:", StringComparison.OrdinalIgnoreCase)
+            || src.StartsWith("blob:", StringComparison.OrdinalIgnoreCase))
+            return src;
         if (Uri.TryCreate(src, UriKind.Absolute, out _)) return src;
+
+        // 로컬 편집기의 API는 다른 출처다. /assets 상대 경로를 편집기 주소에 붙이면
+        // 개발 서버에서 찾아 배경이 비어 보인다.
+        if (Api.UsesRemoteOrigin)
+        {
+            var viaApi = Api.ResolveAssetUrl(src);
+            if (!string.IsNullOrWhiteSpace(viaApi)) return viaApi;
+        }
+
         var origin = new Uri(Nav.BaseUri).GetLeftPart(UriPartial.Authority);
         return src.StartsWith('/') ? origin + src : origin + "/" + src.TrimStart('/');
+    }
+
+    /// <summary>
+    /// 서버 /assets 파일은 CORS 헤더가 없다. 로컬 편집기는 같은 파일을 CORS API로 받는다.
+    /// </summary>
+    private string FetchUrlForImage(string resolved)
+    {
+        if (!Api.UsesRemoteOrigin) return resolved;
+        if (!Uri.TryCreate(resolved, UriKind.Absolute, out var abs)) return resolved;
+        if (!string.Equals(abs.GetLeftPart(UriPartial.Authority), Api.Origin, StringComparison.OrdinalIgnoreCase))
+            return resolved;
+        var path = abs.AbsolutePath;
+        if (!path.StartsWith("/assets/", StringComparison.OrdinalIgnoreCase) || !IsRasterAssetPath(path))
+            return resolved;
+        return Api.Url("/api/editor/asset?path=" + Uri.EscapeDataString(path));
+    }
+
+    private static bool IsRasterAssetPath(string path)
+    {
+        var ext = Path.GetExtension(path);
+        return ext.Equals(".png", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".jpg", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".jpeg", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".gif", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".webp", StringComparison.OrdinalIgnoreCase);
     }
 
     private async Task<string?> FetchImageAsDataUrlAsync(string src)
@@ -679,9 +716,10 @@
                 return src;
 
             var resolved = ResolvePublicUrl(src);
+            var fetchUrl = FetchUrlForImage(resolved);
             try
             {
-                var viaJs = await Js.InvokeAsync<string>("labelUpEditor.fetchImageDataUrl", resolved);
+                var viaJs = await Js.InvokeAsync<string>("labelUpEditor.fetchImageDataUrl", fetchUrl);
                 if (!string.IsNullOrWhiteSpace(viaJs) && viaJs.StartsWith("data:image", StringComparison.OrdinalIgnoreCase))
                     return viaJs;
             }
@@ -690,7 +728,7 @@
                 EditorLog.Warn("클립아트 JS 로드 실패: " + ex.Message);
             }
 
-            if (await TryFetchImageBytesAsDataUrlAsync(resolved) is { } direct)
+            if (await TryFetchImageBytesAsDataUrlAsync(fetchUrl) is { } direct)
                 return direct;
 
             var origin = new Uri(Nav.BaseUri).GetLeftPart(UriPartial.Authority);

@@ -55,6 +55,11 @@ final class ShopProductImageService
         return public_path('assets/specs');
     }
 
+    public static function specBackgroundDir(): string
+    {
+        return public_path('assets/spec-bg');
+    }
+
     public static function bannersDir(): string
     {
         return public_path('assets/banners');
@@ -69,6 +74,9 @@ final class ShopProductImageService
     {
         if (str_contains($dir, 'categories')) {
             return '/assets/categories/';
+        }
+        if (str_contains($dir, 'spec-bg')) {
+            return '/assets/spec-bg/';
         }
         if (str_contains($dir, 'specs')) {
             return '/assets/specs/';

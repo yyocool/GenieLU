@@ -421,6 +421,239 @@ final class ShopRepository extends BaseModel
 
     }
 
+    public function specExists(int $id): bool
+    {
+        if ($id <= 0) {
+            return false;
+        }
+        return $this->fetchOne('SELECT id FROM label_specs WHERE id = :id', ['id' => $id]) !== null;
+    }
+
+    public function ensureSpecBackgroundTable(): void
+    {
+        $this->execute(
+            'CREATE TABLE IF NOT EXISTS label_spec_backgrounds (
+                id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+                spec_id INT UNSIGNED NOT NULL,
+                slot_index INT UNSIGNED NOT NULL,
+                image_path VARCHAR(255) NOT NULL,
+                offset_x DECIMAL(7,2) NOT NULL DEFAULT 0,
+                offset_y DECIMAL(7,2) NOT NULL DEFAULT 0,
+                width_pct DECIMAL(7,2) NOT NULL DEFAULT 100,
+                height_pct DECIMAL(7,2) NOT NULL DEFAULT 100,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (id),
+                UNIQUE KEY uq_label_spec_bg (spec_id, slot_index),
+                KEY idx_label_spec_bg_spec (spec_id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+        );
+        $this->ensureSpecBackgroundColumns();
+    }
+
+    /** 이미 만들어진 표에 위치·크기 칸이 없으면 덧붙인다. 값은 칸 크기에 대한 퍼센트다. */
+    private function ensureSpecBackgroundColumns(): void
+    {
+        $columns = [
+            'offset_x' => 'DECIMAL(7,2) NOT NULL DEFAULT 0',
+            'offset_y' => 'DECIMAL(7,2) NOT NULL DEFAULT 0',
+            'width_pct' => 'DECIMAL(7,2) NOT NULL DEFAULT 100',
+            'height_pct' => 'DECIMAL(7,2) NOT NULL DEFAULT 100',
+        ];
+        foreach ($columns as $name => $definition) {
+            $row = $this->fetchOne(
+                'SELECT COLUMN_NAME AS name
+                 FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE()
+                   AND TABLE_NAME = :table
+                   AND COLUMN_NAME = :column',
+                ['table' => 'label_spec_backgrounds', 'column' => $name]
+            );
+            if ($row) {
+                continue;
+            }
+            try {
+                $this->execute(
+                    'ALTER TABLE label_spec_backgrounds ADD COLUMN ' . $name . ' ' . $definition
+                );
+            } catch (\Throwable $e) {
+                if (!str_contains($e->getMessage(), 'Duplicate column')) {
+                    throw $e;
+                }
+            }
+        }
+    }
+
+    /**
+     * 규격별 칸 배경. 키는 spec_id.
+     *
+     * @return array<int, list<array{slotIndex: int, url: string, path: string, x: float, y: float, w: float, h: float}>>
+     */
+    public function specBackgroundsGrouped(): array
+    {
+        try {
+            return $this->readSpecBackgrounds();
+        } catch (\Throwable $e) {
+            error_log('label_spec_backgrounds: ' . $e->getMessage());
+            return [];
+        }
+    }
+
+    /** @return array<int, list<array{slotIndex: int, url: string, path: string, x: float, y: float, w: float, h: float}>> */
+    private function readSpecBackgrounds(): array
+    {
+        $this->ensureSpecBackgroundTable();
+        $rows = $this->fetchAll(
+            'SELECT spec_id, slot_index, image_path, offset_x, offset_y, width_pct, height_pct
+             FROM label_spec_backgrounds
+             ORDER BY spec_id ASC, slot_index ASC'
+        );
+        $grouped = [];
+        foreach ($rows as $row) {
+            $specId = (int) ($row['spec_id'] ?? 0);
+            if ($specId <= 0) {
+                continue;
+            }
+            $path = (string) ($row['image_path'] ?? '');
+            $grouped[$specId][] = [
+                'slotIndex' => (int) ($row['slot_index'] ?? 0),
+                'url' => ShopProductImageService::resolveUrl($path),
+                'path' => $path,
+                'x' => self::placementPercent($row['offset_x'] ?? 0, 0),
+                'y' => self::placementPercent($row['offset_y'] ?? 0, 0),
+                'w' => self::placementPercent($row['width_pct'] ?? 100, 100),
+                'h' => self::placementPercent($row['height_pct'] ?? 100, 100),
+            ];
+        }
+        return $grouped;
+    }
+
+    /** @return list<array{slotIndex: int, url: string, path: string}> */
+    public function specBackgroundsFor(int $specId): array
+    {
+        if ($specId <= 0) {
+            return [];
+        }
+        return $this->specBackgroundsGrouped()[$specId] ?? [];
+    }
+
+    /**
+     * 편집기와 관리 화면이 같이 쓰는 칸 배경.
+     * x,y는 칸 왼쪽·위에서의 퍼센트, w,h는 칸 너비·높이에 대한 퍼센트다.
+     *
+     * @param array{slotIndex?: int, url?: string, x?: float, y?: float, w?: float, h?: float} $row
+     * @return array{slotIndex: int, url: string, x: float, y: float, w: float, h: float}
+     */
+    public function publicBackground(array $row): array
+    {
+        return [
+            'slotIndex' => (int) ($row['slotIndex'] ?? 0),
+            'url' => (string) ($row['url'] ?? ''),
+            'x' => self::placementPercent($row['x'] ?? 0, 0),
+            'y' => self::placementPercent($row['y'] ?? 0, 0),
+            'w' => self::placementPercent($row['w'] ?? 100, 100),
+            'h' => self::placementPercent($row['h'] ?? 100, 100),
+        ];
+    }
+
+    /** @return list<array{slotIndex: int, url: string, x: float, y: float, w: float, h: float}> */
+    public function specBackgroundsPublic(int $specId): array
+    {
+        $items = [];
+        foreach ($this->specBackgroundsFor($specId) as $row) {
+            $items[] = $this->publicBackground($row);
+        }
+        return $items;
+    }
+
+    public function updateSpecBackgroundPlacement(int $specId, int $slotIndex, float $x, float $y, float $w, float $h): bool
+    {
+        $this->ensureSpecBackgroundTable();
+        $old = $this->fetchOne(
+            'SELECT id FROM label_spec_backgrounds WHERE spec_id = :spec AND slot_index = :slot',
+            ['spec' => $specId, 'slot' => $slotIndex]
+        );
+        if (!$old) {
+            return false;
+        }
+        return $this->execute(
+            'UPDATE label_spec_backgrounds
+             SET offset_x = :x, offset_y = :y, width_pct = :w, height_pct = :h, updated_at = CURRENT_TIMESTAMP
+             WHERE spec_id = :spec AND slot_index = :slot',
+            [
+                'x' => self::clampPlacement($x, -400, 400),
+                'y' => self::clampPlacement($y, -400, 400),
+                'w' => self::clampPlacement($w, 5, 800),
+                'h' => self::clampPlacement($h, 5, 800),
+                'spec' => $specId,
+                'slot' => $slotIndex,
+            ]
+        );
+    }
+
+    private static function placementPercent(mixed $value, float $fallback): float
+    {
+        if (!is_numeric($value)) {
+            return $fallback;
+        }
+        return round((float) $value, 2);
+    }
+
+    private static function clampPlacement(float $value, float $min, float $max): float
+    {
+        return round(max($min, min($max, $value)), 2);
+    }
+
+    public function upsertSpecBackground(int $specId, int $slotIndex, string $path): ?string
+    {
+        $this->ensureSpecBackgroundTable();
+        $old = $this->fetchOne(
+            'SELECT image_path FROM label_spec_backgrounds WHERE spec_id = :spec AND slot_index = :slot',
+            ['spec' => $specId, 'slot' => $slotIndex]
+        );
+        if ($old) {
+            $this->execute(
+                'UPDATE label_spec_backgrounds
+                 SET image_path = :path, updated_at = CURRENT_TIMESTAMP
+                 WHERE spec_id = :spec AND slot_index = :slot',
+                ['path' => $path, 'spec' => $specId, 'slot' => $slotIndex]
+            );
+            return (string) ($old['image_path'] ?? '');
+        }
+        $this->execute(
+            'INSERT INTO label_spec_backgrounds (spec_id, slot_index, image_path)
+             VALUES (:spec, :slot, :path)',
+            ['spec' => $specId, 'slot' => $slotIndex, 'path' => $path]
+        );
+        return null;
+    }
+
+    public function deleteSpecBackground(int $specId, int $slotIndex): ?string
+    {
+        $this->ensureSpecBackgroundTable();
+        $old = $this->fetchOne(
+            'SELECT image_path FROM label_spec_backgrounds WHERE spec_id = :spec AND slot_index = :slot',
+            ['spec' => $specId, 'slot' => $slotIndex]
+        );
+        if (!$old) {
+            return null;
+        }
+        $this->execute(
+            'DELETE FROM label_spec_backgrounds WHERE spec_id = :spec AND slot_index = :slot',
+            ['spec' => $specId, 'slot' => $slotIndex]
+        );
+        return (string) ($old['image_path'] ?? '');
+    }
+
+    public function deleteSpecBackgrounds(int $specId): void
+    {
+        if ($specId <= 0) {
+            return;
+        }
+        $this->ensureSpecBackgroundTable();
+        $this->execute('DELETE FROM label_spec_backgrounds WHERE spec_id = :spec', ['spec' => $specId]);
+    }
+
     /** @param array<int, int> $ids 화면에 보이는 순서대로의 규격 ID */
     public function reorderSpecs(array $ids): void
     {
@@ -1495,6 +1728,7 @@ final class ShopRepository extends BaseModel
 
         $items = [];
         $categories = [];
+        $backgrounds = $this->specBackgroundsGrouped();
         foreach ($rows as $row) {
             $categoryId = (int) ($row['category_id'] ?? 0);
             $categoryName = shop_category_display_name(
@@ -1534,6 +1768,10 @@ final class ShopRepository extends BaseModel
                 'cornerRadiusYMm' => self::nullableDecimal($row['corner_radius_y_mm'] ?? null),
                 'labelColor' => self::nullableString($row['label_color'] ?? null, 7),
                 'customPathSvg' => self::nullableString($row['custom_path_svg'] ?? null),
+                'backgrounds' => array_map(
+                    fn (array $bg): array => $this->publicBackground($bg),
+                    $backgrounds[(int) ($row['spec_id'] ?? 0)] ?? []
+                ),
                 'compatFormtec' => (string) ($row['compat_formtec'] ?? ''),
                 'compatIlabel' => (string) ($row['compat_ilabel'] ?? ''),
                 'compatAnylabel' => (string) ($row['compat_anylabel'] ?? ''),

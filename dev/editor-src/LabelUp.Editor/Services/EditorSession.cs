@@ -505,6 +505,8 @@ public sealed class EditorSession
 
     public void Select(string? id)
     {
+        if (id is not null && CurrentCell.Objects.Any(o => o.Id == id && o.IsSpecBackground))
+            id = null;
         var same = string.Equals(SelectedId, id, StringComparison.Ordinal);
         SelectedIds.Clear();
         if (id is not null) SelectedIds.Add(id);
@@ -549,9 +551,12 @@ public sealed class EditorSession
 
     public void SelectMany(IEnumerable<string> ids)
     {
+        var blocked = CurrentCell.Objects.Where(o => o.IsSpecBackground).Select(o => o.Id).ToHashSet();
         SelectedIds.Clear();
         foreach (var id in ids)
-            SelectedIds.Add(id);
+        {
+            if (!blocked.Contains(id)) SelectedIds.Add(id);
+        }
         SelectedId = SelectedIds.LastOrDefault();
         PreparePlainText();
         Notify();
@@ -564,7 +569,7 @@ public sealed class EditorSession
         var w = Document.WidthMm;
         var h = Document.HeightMm;
         var ids = CurrentCell.Objects
-            .Where(o => o.Visible && !LabelDocument.IsOutsideLabel(o, w, h))
+            .Where(o => o.Visible && !o.IsSpecBackground && !LabelDocument.IsOutsideLabel(o, w, h))
             .Select(o => o.Id)
             .ToList();
         SelectMany(ids);
@@ -808,7 +813,7 @@ public sealed class EditorSession
     public void DeleteSelection()
     {
         if (SelectedIds.Count == 0) return;
-        CurrentCell.Objects.RemoveAll(x => SelectedIds.Contains(x.Id));
+        CurrentCell.Objects.RemoveAll(x => SelectedIds.Contains(x.Id) && !x.IsSpecBackground);
         ClearSelection();
         Dirty = true;
         Status = "삭제됨";
@@ -858,7 +863,7 @@ public sealed class EditorSession
             .Select(BoundKey)
             .ToHashSet(StringComparer.Ordinal);
 
-        CurrentCell.Objects.RemoveAll(x => SelectedIds.Contains(x.Id));
+        CurrentCell.Objects.RemoveAll(x => SelectedIds.Contains(x.Id) && !x.IsSpecBackground);
         var unbound = 0;
         if (keys.Count > 0)
         {
@@ -1075,7 +1080,8 @@ public sealed class EditorSession
     public void SendSelectionToBack()
     {
         if (SelectedIds.Count == 0) return;
-        var min = CurrentCell.Objects.Count == 0 ? 1 : CurrentCell.Objects.Min(o => o.ZIndex);
+        var editable = CurrentCell.Objects.Where(o => !o.IsSpecBackground).Select(o => o.ZIndex).ToList();
+        var min = editable.Count == 0 ? 1 : editable.Min();
         foreach (var o in SelectedObjects.OrderByDescending(x => x.ZIndex))
             o.ZIndex = --min;
         Dirty = true;
@@ -1161,7 +1167,9 @@ public sealed class EditorSession
         var objects = CurrentCell.Objects;
         if (objects.Count < 2) return false;
 
+        var backgrounds = objects.Where(o => o.IsSpecBackground).ToList();
         var stack = objects
+            .Where(o => !o.IsSpecBackground)
             .Select((o, i) => (o, i))
             .OrderByDescending(t => t.o.ZIndex)
             .ThenByDescending(t => t.i)
@@ -1179,6 +1187,11 @@ public sealed class EditorSession
         for (var i = 0; i < stack.Count; i++)
             stack[i].ZIndex = i + 1;
         objects.Clear();
+        foreach (var bg in backgrounds)
+        {
+            bg.ZIndex = -1000;
+            objects.Add(bg);
+        }
         objects.AddRange(stack);
         Dirty = true;
         Status = "레이어 순서 변경";
@@ -1260,6 +1273,55 @@ public sealed class EditorSession
             && LabelDocument.IsOutsideLabel(obj, next.LabelWidthMm, next.LabelHeightMm));
     }
 
+    /// <summary>
+    /// 규격에 박아 둔 배경을 칸마다 잠긴 그림으로 넣는다.
+    /// 사용자가 넣은 그림과 같은 방식으로 그려지되, 고르거나 옮기거나 지우지는 못한다.
+    /// 칸 번호는 격자 한 칸 안에서 닫힌 도형이 늘어선 순서라, 같은 모양이 반복되는 칸은 같은 그림을 쓴다.
+    /// </summary>
+    private void StampSpecBackgrounds()
+    {
+        foreach (var cell in Document.Pages.SelectMany(p => p.Cells))
+            cell.Objects.RemoveAll(o => o.IsSpecBackground);
+
+        var paper = Document.Paper;
+        var slots = paper.CustomSlots;
+        if (paper.Backgrounds.Count == 0 || slots is not { Count: > 0 }) return;
+
+        var grid = Math.Max(1, paper.Columns) * Math.Max(1, paper.Rows);
+        var closed = slots.Count % grid == 0 ? Math.Max(1, slots.Count / grid) : slots.Count;
+        var byPiece = new Dictionary<int, SpecBackground>();
+        foreach (var bg in paper.Backgrounds)
+        {
+            if (bg.SlotIndex < 0 || string.IsNullOrWhiteSpace(bg.Url)) continue;
+            byPiece[bg.SlotIndex] = bg;
+        }
+        if (byPiece.Count == 0) return;
+
+        foreach (var page in Document.Pages)
+        {
+            var cells = page.Cells;
+            for (var i = 0; i < cells.Count && i < slots.Count; i++)
+            {
+                if (!byPiece.TryGetValue(i % closed, out var bg)) continue;
+                var slot = slots[i];
+                var widthPct = bg.W >= 5f ? bg.W : 100f;
+                var heightPct = bg.H >= 5f ? bg.H : 100f;
+                var obj = DesignObject.CreateDefault(ObjectType.Image, 0, 0);
+                obj.ImageData = bg.Url.Trim();
+                obj.ImageFit = "stretch";
+                obj.X = slot.W * bg.X / 100f;
+                obj.Y = slot.H * bg.Y / 100f;
+                obj.Width = Math.Max(0.1f, slot.W * widthPct / 100f);
+                obj.Height = Math.Max(0.1f, slot.H * heightPct / 100f);
+                obj.Locked = true;
+                obj.DataBound = false;
+                obj.DataColumn = DesignObject.SpecBackgroundColumn;
+                obj.ZIndex = -1000;
+                cells[i].Objects.Insert(0, obj);
+            }
+        }
+    }
+
     public void ApplyPaper(
         PaperSpec paper,
         int? shopProductId = null,
@@ -1268,6 +1330,7 @@ public sealed class EditorSession
     {
         CurrentShopProductId = shopProductId is > 0 ? shopProductId : null;
         Document.ApplyPaper(paper, keepDesign: true, scaleObjects, dropHiddenObjects);
+        StampSpecBackgrounds();
         Document.Background = paper.LabelColor;
         DocumentEpoch++;
         PageIndex = 0;

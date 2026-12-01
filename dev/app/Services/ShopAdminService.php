@@ -201,7 +201,17 @@ final class ShopAdminService
     /** @return array<int, array<string, mixed>> */
     public function specs(): array
     {
-        return $this->repo->allSpecs();
+        $rows = $this->repo->allSpecs();
+        $backgrounds = $this->repo->specBackgroundsGrouped();
+        foreach ($rows as &$row) {
+            $specId = (int) ($row['id'] ?? 0);
+            $row['backgrounds'] = array_map(
+                fn (array $bg): array => $this->repo->publicBackground($bg),
+                $backgrounds[$specId] ?? []
+            );
+        }
+        unset($row);
+        return $rows;
     }
 
     /**
@@ -387,7 +397,89 @@ final class ShopAdminService
         if ($id <= 0) {
             throw new RuntimeException('잘못된 요청입니다.');
         }
+        try {
+            foreach ($this->repo->specBackgroundsFor($id) as $bg) {
+                $this->unlinkSpecBackground((string) ($bg['path'] ?? ''));
+            }
+            $this->repo->deleteSpecBackgrounds($id);
+        } catch (\Throwable $e) {
+            error_log('label_spec_backgrounds: ' . $e->getMessage());
+        }
         $this->repo->deleteSpec($id);
+    }
+
+    /**
+     * 규격 SVG의 편집 칸 하나에 배경 그림을 저장한다.
+     * 칸 번호는 편집기가 닫힌 도형을 위에서 아래로 세는 순서와 같다.
+     *
+     * @param array<string, mixed> $file
+     * @return list<array{slotIndex: int, url: string}>
+     */
+    public function saveSpecBackground(int $specId, int $slotIndex, array $file): array
+    {
+        if ($specId <= 0 || !$this->repo->specExists($specId)) {
+            throw new RuntimeException('규격을 먼저 저장한 뒤 배경을 넣어 주세요.');
+        }
+        if ($slotIndex < 0 || $slotIndex > 2000) {
+            throw new RuntimeException('배경을 넣을 칸을 다시 선택해 주세요.');
+        }
+        $saved = ShopProductImageService::storeUploadedFilesDetailed(
+            $file,
+            ShopProductImageService::specBackgroundDir(),
+            'specbg_'
+        );
+        $first = $saved[0] ?? null;
+        $path = (string) ($first['path'] ?? '');
+        if ($path === '') {
+            throw new RuntimeException((string) ($first['error'] ?? '배경 이미지를 저장하지 못했습니다.'));
+        }
+        $old = $this->repo->upsertSpecBackground($specId, $slotIndex, $path);
+        if ($old !== null && $old !== $path) {
+            $this->unlinkSpecBackground($old);
+        }
+        return $this->repo->specBackgroundsPublic($specId);
+    }
+
+    /**
+     * 칸 배경의 위치와 크기. x,y,w,h는 그 칸 너비·높이에 대한 퍼센트다.
+     *
+     * @return list<array{slotIndex: int, url: string, x: float, y: float, w: float, h: float}>
+     */
+    public function placeSpecBackground(int $specId, int $slotIndex, float $x, float $y, float $w, float $h): array
+    {
+        if ($specId <= 0 || !$this->repo->specExists($specId)) {
+            throw new RuntimeException('규격을 찾을 수 없습니다.');
+        }
+        if ($slotIndex < 0 || $slotIndex > 2000) {
+            throw new RuntimeException('배경을 맞출 칸을 다시 선택해 주세요.');
+        }
+        if (!$this->repo->updateSpecBackgroundPlacement($specId, $slotIndex, $x, $y, $w, $h)) {
+            throw new RuntimeException('배경 이미지가 있는 칸을 다시 선택해 주세요.');
+        }
+        return $this->repo->specBackgroundsPublic($specId);
+    }
+
+    /** @return list<array{slotIndex: int, url: string, x: float, y: float, w: float, h: float}> */
+    public function deleteSpecBackground(int $specId, int $slotIndex): array
+    {
+        if ($specId <= 0 || $slotIndex < 0) {
+            throw new RuntimeException('잘못된 요청입니다.');
+        }
+        $old = $this->repo->deleteSpecBackground($specId, $slotIndex);
+        $this->unlinkSpecBackground($old);
+        return $this->repo->specBackgroundsPublic($specId);
+    }
+
+    private function unlinkSpecBackground(?string $path): void
+    {
+        $path = (string) $path;
+        if (!str_starts_with($path, '/assets/spec-bg/')) {
+            return;
+        }
+        $full = public_path(ltrim($path, '/'));
+        if (is_file($full)) {
+            @unlink($full);
+        }
     }
 
     /**

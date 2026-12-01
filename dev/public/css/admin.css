@@ -621,7 +621,35 @@ tbody.is-sort-saving{opacity:.6;pointer-events:none}
   width:96px;max-width:96px;flex:none;min-width:0;text-transform:uppercase
 }
 .admin-spec-path{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:14px}
+.admin-spec-path-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
+.admin-spec-path-head label{margin:0}
 .admin-spec-path-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.admin-spec-bg{margin-top:10px;padding:12px;border:1px solid var(--line);border-radius:12px;background:#fff}
+.admin-spec-bg-stage{max-height:560px;overflow:auto;border:1px solid var(--line);border-radius:10px;background:#f6f3ef}
+.admin-spec-bg-canvas{position:relative}
+.admin-spec-bg-canvas svg{display:block;width:100%;height:auto;pointer-events:none}
+.admin-spec-bg-cell{
+  position:absolute;box-sizing:border-box;padding:0;overflow:hidden;cursor:pointer;
+  border:1px dashed rgba(46,42,39,.5);background:rgba(123,40,64,.08);color:#7B2840;
+  font-size:12px;font-weight:700;
+}
+.admin-spec-bg-cell span{position:absolute;left:4px;top:2px;line-height:1}
+.admin-spec-bg-cell.is-selected{border:2px solid #7B2840;background:rgba(123,40,64,.18);z-index:2}
+.admin-spec-bg-cell img{width:100%;height:100%;object-fit:fill;display:block;pointer-events:none}
+.admin-spec-bg-photo{position:absolute;display:block;touch-action:none}
+.admin-spec-bg-cell .admin-spec-bg-photo{pointer-events:none}
+.admin-spec-bg-cell.is-selected{overflow:visible;z-index:3}
+.admin-spec-bg-cell.is-selected .admin-spec-bg-photo{pointer-events:auto;cursor:move;outline:1px solid rgba(123,40,64,.55)}
+.admin-spec-bg-resize{
+  position:absolute;right:-7px;bottom:-7px;width:14px;height:14px;box-sizing:border-box;
+  background:#7B2840;border:2px solid #fff;border-radius:3px;cursor:nwse-resize;
+  box-shadow:0 1px 2px rgba(0,0,0,.25);
+}
+.admin-spec-bg-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}
+.admin-spec-bg-place-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.admin-spec-bg-place-grid label{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700;color:var(--muted,#6b645c)}
+.admin-spec-bg-place-grid input{width:100%;box-sizing:border-box}
+.admin-spec-bg-lock{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:700}
 .admin-product-form{display:flex;flex-direction:column;gap:22px}
 .admin-product-section-title{
   margin:0 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line);

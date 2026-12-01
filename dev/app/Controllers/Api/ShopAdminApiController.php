@@ -72,6 +72,58 @@ final class ShopAdminApiController extends BaseController
         }
     }
 
+    public function saveSpecBackground(): never
+    {
+        $this->guard();
+        try {
+            if (empty($_FILES['image'])) {
+                throw new RuntimeException('배경 이미지를 선택해주세요.');
+            }
+            $backgrounds = $this->shop->saveSpecBackground(
+                (int) ($_POST['spec_id'] ?? 0),
+                (int) ($_POST['slot_index'] ?? -1),
+                $_FILES['image']
+            );
+            $this->jsonSuccess(['backgrounds' => $backgrounds], '배경 이미지를 저장했습니다.');
+        } catch (RuntimeException $e) {
+            $this->jsonError($e->getMessage());
+        }
+    }
+
+    public function placeSpecBackground(): never
+    {
+        $this->guard();
+        try {
+            $payload = request_json();
+            $backgrounds = $this->shop->placeSpecBackground(
+                (int) ($payload['spec_id'] ?? 0),
+                (int) ($payload['slot_index'] ?? -1),
+                (float) ($payload['x'] ?? 0),
+                (float) ($payload['y'] ?? 0),
+                (float) ($payload['w'] ?? 100),
+                (float) ($payload['h'] ?? 100)
+            );
+            $this->jsonSuccess(['backgrounds' => $backgrounds], '배경 위치와 크기를 저장했습니다.');
+        } catch (RuntimeException $e) {
+            $this->jsonError($e->getMessage());
+        }
+    }
+
+    public function deleteSpecBackground(): never
+    {
+        $this->guard();
+        try {
+            $payload = request_json();
+            $backgrounds = $this->shop->deleteSpecBackground(
+                (int) ($payload['spec_id'] ?? 0),
+                (int) ($payload['slot_index'] ?? -1)
+            );
+            $this->jsonSuccess(['backgrounds' => $backgrounds], '배경 이미지를 삭제했습니다.');
+        } catch (RuntimeException $e) {
+            $this->jsonError($e->getMessage());
+        }
+    }
+
     public function uploadSpecImages(): never
     {
         $this->guard();

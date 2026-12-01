@@ -1412,7 +1412,7 @@
             if (!tiny)
             {
                 var ids = Session.CurrentCell.Objects
-                    .Where(o => o.Visible && HitTest.Intersects(o, _mx1, _my1, _mx2, _my2))
+                    .Where(o => o.Visible && !o.IsSpecBackground && HitTest.Intersects(o, _mx1, _my1, _mx2, _my2))
                     .Select(o => o.Id)
                     .ToList();
                 Session.SelectMany(ids);

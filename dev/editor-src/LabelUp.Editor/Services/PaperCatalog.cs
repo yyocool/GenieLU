@@ -126,6 +126,8 @@ public sealed class PaperCatalog
             foreach (var item in env.Data.Items ?? [])
             {
                 item.ThumbnailUrl = _api.ResolveAssetUrl(item.ThumbnailUrl);
+                foreach (var bg in item.Backgrounds)
+                    bg.Url = _api.ResolveAssetUrl(bg.Url) ?? "";
                 _shopPapers.Add(item);
             }
             _shopCategories.Clear();
@@ -216,6 +218,7 @@ public sealed class PaperCatalog
                 kind = paper.Shape.CornerRadiusMm > 0f ? "roundrect" : "rect";
             paper.Shape.Kind = kind;
         }
+        AttachBackgrounds(paper, item);
         return paper;
     }
 
@@ -293,7 +296,23 @@ public sealed class PaperCatalog
         // 여백이 다 정해진 뒤에 펼쳐야 칸 자리가 맞는다. 격자 자리를 기준으로 삼기 때문이다.
         ApplyClosedShapeSlots(paper, svgRead);
         AppendCountIssue(paper, item);
+        AttachBackgrounds(paper, item);
         return paper;
+    }
+
+    /// <summary>서버가 규격과 함께 내려 준 칸 배경을 용지에 붙인다. 주소가 없는 항목은 버린다.</summary>
+    private static void AttachBackgrounds(PaperSpec paper, ShopPaperItem item)
+    {
+        paper.Backgrounds = (item.Backgrounds ?? [])
+            .Where(b => b.SlotIndex >= 0 && !string.IsNullOrWhiteSpace(b.Url))
+            .Select(b => new SpecBackground(
+                b.SlotIndex,
+                b.Url.Trim(),
+                b.X,
+                b.Y,
+                b.W >= 5f ? b.W : 100f,
+                b.H >= 5f ? b.H : 100f))
+            .ToList();
     }
 
     /// <summary>

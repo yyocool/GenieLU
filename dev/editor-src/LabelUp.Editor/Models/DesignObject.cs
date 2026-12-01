@@ -28,6 +28,13 @@ public sealed class DesignObject
 
     public bool DataBound { get; set; }
     public string? DataColumn { get; set; }
+
+    /// <summary>규격에 박아 둔 배경. 이 값이 열 이름이면 편집기에서 고르거나 옮기거나 지우지 못한다.</summary>
+    public const string SpecBackgroundColumn = "spec-bg";
+
+    [JsonIgnore]
+    public bool IsSpecBackground =>
+        string.Equals(DataColumn, SpecBackgroundColumn, StringComparison.Ordinal);
     /// <summary>text / date / image / barcode. 데이터 열을 라벨에 넣을 때 지정.</summary>
     public string DataDisplayKind { get; set; } = DataDisplayFormats.Text;
     public string? DataDateFormat { get; set; }

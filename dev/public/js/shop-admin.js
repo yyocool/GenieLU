@@ -36,6 +36,9 @@ const SHOP_ENDPOINTS = {
     active: '/api/admin/shop/spec/active',
     reorder: '/api/admin/shop/spec/reorder',
     uploadImages: '/api/admin/shop/spec/upload-images',
+    background: '/api/admin/shop/spec/background',
+    backgroundPlace: '/api/admin/shop/spec/background/place',
+    backgroundDelete: '/api/admin/shop/spec/background/delete',
   },
   product: {
     save: '/api/admin/shop/product/save',
@@ -371,10 +374,14 @@ function buildColorField(label, name, value) {
     </div>`;
 }
 
-function buildCustomPathField(value) {
+function buildCustomPathField(value, backgrounds) {
+  const bgJson = escHtml(JSON.stringify(Array.isArray(backgrounds) ? backgrounds : []));
   return `
     <div class="admin-field admin-field--full">
-      <label>커스텀 외곽 Path (SVG)</label>
+      <div class="admin-spec-path-head">
+        <label for="shopSpecCustomPath">커스텀 외곽 Path (SVG)</label>
+        <button type="button" class="admin-btn admin-btn--sm" id="shopSpecBgOpen">SVG 배경입력</button>
+      </div>
       <textarea name="custom_path_svg" id="shopSpecCustomPath" rows="4" class="admin-spec-path" placeholder="M0,0 H100 V50 H0 Z 또는 &lt;svg&gt;…&lt;/svg&gt;">${escHtml(value || '')}</textarea>
       <div class="admin-spec-path-actions">
         <button type="button" class="admin-btn admin-btn--sm" id="shopSpecPathLoad">SVG 파일 불러오기</button>
@@ -382,6 +389,28 @@ function buildCustomPathField(value) {
         <input type="file" id="shopSpecPathFile" accept=".svg,image/svg+xml" hidden>
       </div>
       <small>형태를 ‘맞춤’으로 둘 때만 사용합니다. path 데이터(d) 또는 svg 마크업을 넣으세요.</small>
+      <div id="shopSpecBgPanel" class="admin-spec-bg" hidden data-backgrounds="${bgJson}">
+        <p class="admin-muted" id="shopSpecBgHint" style="margin:0 0 8px">칸을 고른 뒤 그 칸의 배경 이미지를 저장합니다. 그림이 칸과 어긋나면 끌어 옮기고 모서리로 크기를 맞춥니다.</p>
+        <div id="shopSpecBgStage" class="admin-spec-bg-stage"></div>
+        <div id="shopSpecBgPlace" class="admin-spec-bg-place" hidden>
+          <p class="admin-muted" style="margin:8px 0">위치와 크기는 선택한 칸의 너비·높이를 100%로 둔 값입니다. 0, 0, 100, 100이면 칸에 꼭 맞습니다.</p>
+          <div class="admin-spec-bg-place-grid">
+            <label>왼쪽 %<input type="number" id="shopSpecBgX" step="0.1"></label>
+            <label>위 %<input type="number" id="shopSpecBgY" step="0.1"></label>
+            <label>너비 %<input type="number" id="shopSpecBgW" step="0.1" min="5"></label>
+            <label>높이 %<input type="number" id="shopSpecBgH" step="0.1" min="5"></label>
+          </div>
+          <div class="admin-spec-bg-actions">
+            <label class="admin-spec-bg-lock"><input type="checkbox" id="shopSpecBgRatio" checked> 비율 유지</label>
+            <button type="button" class="admin-btn admin-btn--sm" id="shopSpecBgFit">칸에 맞추기</button>
+          </div>
+        </div>
+        <div class="admin-spec-bg-actions">
+          <button type="button" class="admin-btn admin-btn--sm" id="shopSpecBgPick" disabled>이 칸에 배경 저장</button>
+          <button type="button" class="admin-btn admin-btn--sm" id="shopSpecBgClear" disabled>이 칸 배경 삭제</button>
+          <input type="file" id="shopSpecBgFile" accept="image/jpeg,image/png,image/webp,image/gif" hidden>
+        </div>
+      </div>
     </div>`;
 }
 
@@ -426,7 +455,7 @@ function buildSpecForm(row = {}) {
   html += buildColorField('라벨 바탕색', 'label_color', row.label_color);
   html += shopField('모서리 가로 반경(mm)', 'corner_radius_x_mm', trimDecimal(row.corner_radius_x_mm), 'number', { step: '0.001', min: 0 });
   html += shopField('모서리 세로 반경(mm)', 'corner_radius_y_mm', trimDecimal(row.corner_radius_y_mm), 'number', { step: '0.001', min: 0 });
-  html += buildCustomPathField(row.custom_path_svg);
+  html += buildCustomPathField(row.custom_path_svg, row.backgrounds);
   html += shopField('사용', 'is_active', row.id ? row.is_active : 1, 'checkbox');
   html += '</div></section>';
 
@@ -495,6 +524,7 @@ function initSpecFormControls() {
     reader.onload = () => {
       pathInput.value = String(reader.result || '').trim();
       fileInput.value = '';
+      if (!document.getElementById('shopSpecBgPanel')?.hidden) renderSpecBackgroundPreview();
       if (typeof showAdminAlert === 'function') showAdminAlert('SVG를 불러왔습니다. 저장을 눌러야 반영됩니다.', 'success');
     };
     reader.onerror = () => {
@@ -502,6 +532,492 @@ function initSpecFormControls() {
       if (typeof showAdminAlert === 'function') showAdminAlert('SVG 파일을 읽지 못했습니다.', 'error');
     };
     reader.readAsText(file);
+  };
+  initSpecBackgroundEditor();
+}
+
+let specBgSelected = -1;
+
+function specBackgroundList() {
+  const panel = document.getElementById('shopSpecBgPanel');
+  if (!panel) return [];
+  try {
+    const parsed = JSON.parse(panel.dataset.backgrounds || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function rememberSpecBackgrounds(list) {
+  const panel = document.getElementById('shopSpecBgPanel');
+  if (panel) panel.dataset.backgrounds = JSON.stringify(list);
+  const specId = Number(document.querySelector('#shopModalForm [name="id"]')?.value || 0);
+  document.querySelectorAll('.js-shop-edit[data-entity="spec"]').forEach((btn) => {
+    try {
+      const row = JSON.parse(btn.dataset.row || '{}');
+      if (Number(row.id) !== specId) return;
+      row.backgrounds = list;
+      btn.dataset.row = JSON.stringify(row);
+    } catch (_) { /* keep row */ }
+  });
+}
+
+function specBgViewBox(svg) {
+  const raw = svg.getAttribute('viewBox');
+  if (raw) {
+    const n = raw.trim().split(/[\s,]+/).map(Number);
+    if (n.length >= 4 && n[2] > 0 && n[3] > 0) return { x: n[0], y: n[1], w: n[2], h: n[3] };
+  }
+  const w = parseFloat(svg.getAttribute('width'));
+  const h = parseFloat(svg.getAttribute('height'));
+  if (w > 0 && h > 0) return { x: 0, y: 0, w, h };
+  return null;
+}
+
+function specBgSanitize(svg) {
+  svg.querySelectorAll('script, foreignObject, iframe, object, embed').forEach((node) => node.remove());
+  svg.querySelectorAll('*').forEach((el) => {
+    [...el.attributes].forEach((attr) => {
+      const name = attr.name.toLowerCase();
+      if (name.startsWith('on') || (name === 'href' && /^\s*javascript:/i.test(attr.value || ''))) {
+        el.removeAttribute(attr.name);
+      }
+    });
+  });
+}
+
+function specBgContains(el, x, y) {
+  try {
+    const svg = el.ownerSVGElement;
+    if (!svg || typeof el.isPointInFill !== 'function') return true;
+    const pt = svg.createSVGPoint();
+    pt.x = x;
+    pt.y = y;
+    return el.isPointInFill(pt);
+  } catch (_) {
+    return true;
+  }
+}
+
+function specBgSlotsFromSvg(svgText, shape, labelW, labelH) {
+  const text = String(svgText || '').trim();
+  if (!text.includes('<')) return { error: 'SVG 마크업을 넣어야 칸을 미리볼 수 있습니다.' };
+  const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
+  if (doc.querySelector('parsererror')) return { error: 'SVG를 읽지 못했습니다.' };
+  const svg = doc.querySelector('svg');
+  if (!svg) return { error: 'svg 요소가 없습니다.' };
+  specBgSanitize(svg);
+  const vb = specBgViewBox(svg);
+  if (!vb) return { error: 'SVG의 viewBox 또는 가로·세로가 없습니다.' };
+  if (!(labelW > 0) || !(labelH > 0)) return { error: '가로(mm)와 세로(mm)를 먼저 입력해 주세요.' };
+
+  const holder = document.createElement('div');
+  holder.setAttribute('aria-hidden', 'true');
+  holder.style.cssText = 'position:absolute;left:-10000px;top:0;width:800px;height:800px;overflow:hidden';
+  svg.setAttribute('width', '800');
+  svg.setAttribute('height', '800');
+  holder.appendChild(svg);
+  document.body.appendChild(holder);
+
+  const scale = Math.min(labelW / vb.w, labelH / vb.h);
+  const offX = (labelW - vb.w * scale) / 2;
+  const offY = (labelH - vb.h * scale) / 2;
+  const nodes = [...svg.querySelectorAll('rect,ellipse,circle,polygon,path')].filter((el) => {
+    if (el.closest('defs,clipPath,mask,symbol,marker,pattern')) return false;
+    if (el.tagName.toLowerCase() === 'path' && !/[zZ]/.test(el.getAttribute('d') || '')) return false;
+    return true;
+  });
+  const pieces = [];
+  nodes.forEach((el) => {
+    let box;
+    try { box = el.getBBox(); } catch (_) { return; }
+    const wMm = box.width * scale;
+    const hMm = box.height * scale;
+    if (wMm < 0.5 || hMm < 0.5) return;
+    pieces.push({
+      el,
+      x: (box.x - vb.x) * scale + offX,
+      y: (box.y - vb.y) * scale + offY,
+      w: wMm,
+      h: hMm,
+      vx: box.x,
+      vy: box.y,
+      vw: box.width,
+      vh: box.height,
+    });
+  });
+
+  const parent = pieces.map(() => -1);
+  for (let i = 0; i < pieces.length; i += 1) {
+    let best = -1;
+    const inner = pieces[i];
+    for (let j = 0; j < pieces.length; j += 1) {
+      if (i === j) continue;
+      const outer = pieces[j];
+      if (Math.abs(outer.w - inner.w) < 0.05 && Math.abs(outer.h - inner.h) < 0.05) continue;
+      if (outer.x > inner.x + 0.01 || outer.y > inner.y + 0.01) continue;
+      if (outer.x + outer.w < inner.x + inner.w - 0.01) continue;
+      if (outer.y + outer.h < inner.y + inner.h - 0.01) continue;
+      if (!specBgContains(outer.el, inner.vx + inner.vw / 2, inner.vy + inner.vh / 2)) continue;
+      if (best < 0 || pieces[j].w * pieces[j].h < pieces[best].w * pieces[best].h) best = j;
+    }
+    parent[i] = best;
+  }
+  const hasChild = pieces.map(() => false);
+  parent.forEach((p) => { if (p >= 0) hasChild[p] = true; });
+  const donut = String(shape || '').toLowerCase().includes('donut');
+  const slots = pieces.filter((_, i) => (donut ? parent[i] < 0 : !hasChild[i]));
+  svg.setAttribute('width', String(vb.w));
+  svg.setAttribute('height', String(vb.h));
+  const markup = new XMLSerializer().serializeToString(svg);
+  holder.remove();
+
+  if (!slots.length) return { error: '편집 칸으로 쓸 닫힌 도형이 없습니다.' };
+  const band = Math.max(1, Math.min(...slots.map((slot) => slot.h)) / 2);
+  slots.sort((a, b) => {
+    const rowA = Math.floor(a.y / band);
+    const rowB = Math.floor(b.y / band);
+    if (rowA !== rowB) return rowA - rowB;
+    return a.x - b.x;
+  });
+  return { slots, vb, markup };
+}
+
+function specBgClamp(value, min, max) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return min;
+  return Math.min(max, Math.max(min, num));
+}
+
+/** 칸 너비·높이를 100%로 둔 그림 위치. 값이 없으면 칸을 가득 채운다. */
+function specBgFrame(bg) {
+  const x = Number(bg?.x);
+  const y = Number(bg?.y);
+  const w = Number(bg?.w);
+  const h = Number(bg?.h);
+  return {
+    x: Number.isFinite(x) ? specBgClamp(x, -400, 400) : 0,
+    y: Number.isFinite(y) ? specBgClamp(y, -400, 400) : 0,
+    w: Number.isFinite(w) && w >= 5 ? specBgClamp(w, 5, 800) : 100,
+    h: Number.isFinite(h) && h >= 5 ? specBgClamp(h, 5, 800) : 100,
+  };
+}
+
+let specBgLive = { x: 0, y: 0, w: 100, h: 100 };
+let specBgPlaceTimer = 0;
+let specBgPlaceReq = 0;
+let specBgDragging = false;
+
+function specBgRound(value) {
+  return Math.round(Number(value) * 10) / 10;
+}
+
+function paintSpecBgPhoto(frame) {
+  const photo = document.querySelector('#shopSpecBgStage .admin-spec-bg-cell.is-selected .admin-spec-bg-photo');
+  if (!photo) return;
+  photo.style.left = `${frame.x}%`;
+  photo.style.top = `${frame.y}%`;
+  photo.style.width = `${frame.w}%`;
+  photo.style.height = `${frame.h}%`;
+}
+
+function fillSpecBgPlaceInputs(frame) {
+  const fields = [
+    ['shopSpecBgX', frame.x],
+    ['shopSpecBgY', frame.y],
+    ['shopSpecBgW', frame.w],
+    ['shopSpecBgH', frame.h],
+  ];
+  fields.forEach(([id, value]) => {
+    const input = document.getElementById(id);
+    if (!input || document.activeElement === input) return;
+    input.value = trimDecimal(specBgRound(value));
+  });
+}
+
+function syncSpecBgPlacePanel(bg) {
+  const place = document.getElementById('shopSpecBgPlace');
+  if (!place) return;
+  if (!bg?.url) {
+    place.hidden = true;
+    return;
+  }
+  place.hidden = false;
+  specBgLive = specBgFrame(bg);
+  fillSpecBgPlaceInputs(specBgLive);
+}
+
+function rememberSpecBgFrame(frame) {
+  const list = specBackgroundList().map((bg) => {
+    if (Number(bg.slotIndex) !== specBgSelected) return bg;
+    return { ...bg, x: specBgRound(frame.x), y: specBgRound(frame.y), w: specBgRound(frame.w), h: specBgRound(frame.h) };
+  });
+  rememberSpecBackgrounds(list);
+  specBgLive = specBgFrame(frame);
+}
+
+function queueSpecBgPlaceSave(frame) {
+  rememberSpecBgFrame(frame);
+  window.clearTimeout(specBgPlaceTimer);
+  specBgPlaceTimer = window.setTimeout(() => { saveSpecBgPlace(frame); }, 250);
+}
+
+async function saveSpecBgPlace(frame) {
+  const specId = Number(document.querySelector('#shopModalForm [name="id"]')?.value || 0);
+  if (!specId || specBgSelected < 0) return;
+  const req = ++specBgPlaceReq;
+  const slot = specBgSelected;
+  const body = {
+    spec_id: specId,
+    slot_index: slot,
+    x: specBgRound(frame.x),
+    y: specBgRound(frame.y),
+    w: specBgRound(frame.w),
+    h: specBgRound(frame.h),
+  };
+  try {
+    const res = await ShopAPI.post(SHOP_ENDPOINTS.spec.backgroundPlace, body);
+    if (req !== specBgPlaceReq) return;
+    rememberSpecBackgrounds(res.data?.backgrounds || []);
+    const saved = specBackgroundList().find((bg) => Number(bg.slotIndex) === slot);
+    if (saved && slot === specBgSelected) specBgLive = specBgFrame(saved);
+  } catch (err) {
+    if (req !== specBgPlaceReq) return;
+    if (typeof showAdminAlert === 'function') showAdminAlert(err.message, 'error');
+  }
+}
+
+function bindSpecBgGesture() {
+  const photo = document.querySelector('#shopSpecBgStage .admin-spec-bg-cell.is-selected .admin-spec-bg-photo');
+  const cell = photo?.closest('.admin-spec-bg-cell');
+  if (!photo || !cell) return;
+  const resize = photo.querySelector('.admin-spec-bg-resize');
+
+  const start = (event, mode) => {
+    if (event.button !== undefined && event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = cell.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) return;
+    const origin = {
+      px: event.clientX,
+      py: event.clientY,
+      frame: { ...specBgLive },
+    };
+    const aspect = origin.frame.h > 0 ? origin.frame.w / origin.frame.h : 1;
+    specBgDragging = false;
+    const move = (ev) => {
+      const dx = ((ev.clientX - origin.px) / rect.width) * 100;
+      const dy = ((ev.clientY - origin.py) / rect.height) * 100;
+      if (Math.abs(ev.clientX - origin.px) + Math.abs(ev.clientY - origin.py) > 3) specBgDragging = true;
+      const next = { ...origin.frame };
+      if (mode === 'move') {
+        next.x = specBgClamp(origin.frame.x + dx, -400, 400);
+        next.y = specBgClamp(origin.frame.y + dy, -400, 400);
+      } else {
+        next.w = specBgClamp(origin.frame.w + dx, 5, 800);
+        const lock = document.getElementById('shopSpecBgRatio')?.checked;
+        next.h = lock
+          ? specBgClamp(next.w / (aspect || 1), 5, 800)
+          : specBgClamp(origin.frame.h + dy, 5, 800);
+      }
+      specBgLive = next;
+      paintSpecBgPhoto(next);
+      fillSpecBgPlaceInputs(next);
+    };
+    const end = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', end);
+      queueSpecBgPlaceSave(specBgLive);
+      window.setTimeout(() => { specBgDragging = false; }, 0);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', end);
+  };
+
+  photo.addEventListener('pointerdown', (event) => {
+    if (event.target === resize) return;
+    start(event, 'move');
+  });
+  photo.addEventListener('click', (event) => {
+    if (specBgDragging) event.stopPropagation();
+  });
+  resize?.addEventListener('pointerdown', (event) => start(event, 'resize'));
+}
+
+function renderSpecBackgroundPreview() {
+  const stage = document.getElementById('shopSpecBgStage');
+  const hint = document.getElementById('shopSpecBgHint');
+  const form = document.getElementById('shopModalForm');
+  if (!stage || !form) return;
+  const parsed = specBgSlotsFromSvg(
+    document.getElementById('shopSpecCustomPath')?.value,
+    form.querySelector('[name="shape"]')?.value,
+    Number(form.querySelector('[name="width_mm"]')?.value || 0),
+    Number(form.querySelector('[name="height_mm"]')?.value || 0)
+  );
+  const backgrounds = specBackgroundList();
+  const pick = document.getElementById('shopSpecBgPick');
+  const clear = document.getElementById('shopSpecBgClear');
+  const place = document.getElementById('shopSpecBgPlace');
+  if (parsed.error) {
+    specBgSelected = -1;
+    stage.innerHTML = '';
+    if (hint) hint.textContent = parsed.error;
+    if (pick) pick.disabled = true;
+    if (clear) clear.disabled = true;
+    if (place) place.hidden = true;
+    return;
+  }
+  if (specBgSelected >= parsed.slots.length) specBgSelected = -1;
+  const selectedBg = backgrounds.find((bg) => Number(bg.slotIndex) === specBgSelected);
+  if (hint) {
+    hint.textContent = specBgSelected < 0
+      ? `편집 칸 ${parsed.slots.length}개. 배경을 넣을 칸을 선택하세요.`
+      : selectedBg
+        ? `${specBgSelected + 1}번 칸. 그림을 끌어 옮기고, 오른쪽 아래 모서리로 크기를 맞추세요.`
+        : `${specBgSelected + 1}번 칸. 배경 이미지를 저장하세요.`;
+  }
+  if (pick) pick.disabled = specBgSelected < 0;
+  if (clear) clear.disabled = specBgSelected < 0 || !selectedBg;
+
+  const cells = parsed.slots.map((slot, index) => {
+    const bg = backgrounds.find((item) => Number(item.slotIndex) === index);
+    const left = ((slot.vx - parsed.vb.x) / parsed.vb.w) * 100;
+    const top = ((slot.vy - parsed.vb.y) / parsed.vb.h) * 100;
+    const width = (slot.vw / parsed.vb.w) * 100;
+    const height = (slot.vh / parsed.vb.h) * 100;
+    const frame = specBgFrame(bg);
+    const img = bg?.url
+      ? `<span class="admin-spec-bg-photo" style="left:${frame.x}%;top:${frame.y}%;width:${frame.w}%;height:${frame.h}%"><img src="${escHtml(bg.url)}" alt="" draggable="false">${index === specBgSelected ? '<i class="admin-spec-bg-resize" title="크기 조절"></i>' : ''}</span>`
+      : `<span>${index + 1}</span>`;
+    return `<button type="button" class="admin-spec-bg-cell${index === specBgSelected ? ' is-selected' : ''}" data-slot="${index}" style="left:${left}%;top:${top}%;width:${width}%;height:${height}%">${img}</button>`;
+  }).join('');
+  stage.innerHTML = `<div class="admin-spec-bg-canvas">${parsed.markup}${cells}</div>`;
+  syncSpecBgPlacePanel(selectedBg);
+  bindSpecBgGesture();
+}
+
+function initSpecBackgroundEditor() {
+  const openBtn = document.getElementById('shopSpecBgOpen');
+  const panel = document.getElementById('shopSpecBgPanel');
+  const stage = document.getElementById('shopSpecBgStage');
+  const pick = document.getElementById('shopSpecBgPick');
+  const clear = document.getElementById('shopSpecBgClear');
+  const file = document.getElementById('shopSpecBgFile');
+  const form = document.getElementById('shopModalForm');
+  if (!openBtn || !panel || !stage || !pick || !clear || !file || !form) return;
+
+  specBgSelected = -1;
+  openBtn.onclick = () => {
+    panel.hidden = !panel.hidden;
+    openBtn.classList.toggle('is-on', !panel.hidden);
+    if (!panel.hidden) renderSpecBackgroundPreview();
+  };
+  ['shape', 'width_mm', 'height_mm'].forEach((name) => {
+    form.querySelector(`[name="${name}"]`)?.addEventListener('input', () => {
+      if (!panel.hidden) renderSpecBackgroundPreview();
+    });
+    form.querySelector(`[name="${name}"]`)?.addEventListener('change', () => {
+      if (!panel.hidden) renderSpecBackgroundPreview();
+    });
+  });
+  document.getElementById('shopSpecCustomPath')?.addEventListener('input', () => {
+    if (!panel.hidden) renderSpecBackgroundPreview();
+  });
+  document.getElementById('shopSpecPathClear')?.addEventListener('click', () => {
+    specBgSelected = -1;
+    if (!panel.hidden) renderSpecBackgroundPreview();
+  });
+
+  stage.onclick = (event) => {
+    if (specBgDragging) return;
+    const cell = event.target.closest('.admin-spec-bg-cell');
+    if (!cell) return;
+    specBgSelected = Number(cell.dataset.slot);
+    renderSpecBackgroundPreview();
+  };
+  ['shopSpecBgX', 'shopSpecBgY', 'shopSpecBgW', 'shopSpecBgH'].forEach((id) => {
+    document.getElementById(id)?.addEventListener('input', () => {
+      const prev = { ...specBgLive };
+      const next = specBgFrame({
+        x: document.getElementById('shopSpecBgX')?.value,
+        y: document.getElementById('shopSpecBgY')?.value,
+        w: document.getElementById('shopSpecBgW')?.value,
+        h: document.getElementById('shopSpecBgH')?.value,
+      });
+      const lock = document.getElementById('shopSpecBgRatio')?.checked;
+      const active = document.activeElement?.id;
+      if (lock && prev.w > 0 && prev.h > 0) {
+        if (active === 'shopSpecBgW') next.h = specBgClamp(next.w * (prev.h / prev.w), 5, 800);
+        if (active === 'shopSpecBgH') next.w = specBgClamp(next.h * (prev.w / prev.h), 5, 800);
+      }
+      specBgLive = next;
+      paintSpecBgPhoto(next);
+      fillSpecBgPlaceInputs(next);
+      queueSpecBgPlaceSave(next);
+    });
+  });
+  document.getElementById('shopSpecBgFit')?.addEventListener('click', () => {
+    const next = { x: 0, y: 0, w: 100, h: 100 };
+    specBgLive = next;
+    paintSpecBgPhoto(next);
+    fillSpecBgPlaceInputs(next);
+    queueSpecBgPlaceSave(next);
+  });
+  pick.onclick = () => {
+    if (specBgSelected < 0) return;
+    const specId = Number(form.querySelector('[name="id"]')?.value || 0);
+    if (!specId) {
+      if (typeof showAdminAlert === 'function') showAdminAlert('규격을 먼저 저장한 뒤 배경을 넣을 수 있습니다.', 'error');
+      return;
+    }
+    file.click();
+  };
+  file.onchange = async () => {
+    const image = file.files?.[0];
+    file.value = '';
+    if (!image || specBgSelected < 0) return;
+    const specId = Number(form.querySelector('[name="id"]')?.value || 0);
+    if (!specId) return;
+    const body = new FormData();
+    body.append('spec_id', String(specId));
+    body.append('slot_index', String(specBgSelected));
+    body.append('image', image);
+    pick.disabled = true;
+    try {
+      const res = await fetch(SHOP_ENDPOINTS.spec.background, {
+        method: 'POST',
+        credentials: 'same-origin',
+        body,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) throw new Error(data.message || '배경 저장에 실패했습니다.');
+      rememberSpecBackgrounds(data.data?.backgrounds || []);
+      renderSpecBackgroundPreview();
+      if (typeof showAdminAlert === 'function') showAdminAlert(data.message || '배경 이미지를 저장했습니다.', 'success');
+    } catch (err) {
+      if (typeof showAdminAlert === 'function') showAdminAlert(err.message, 'error');
+      renderSpecBackgroundPreview();
+    }
+  };
+  clear.onclick = async () => {
+    const specId = Number(form.querySelector('[name="id"]')?.value || 0);
+    if (!specId || specBgSelected < 0) return;
+    clear.disabled = true;
+    try {
+      const res = await ShopAPI.post(SHOP_ENDPOINTS.spec.backgroundDelete, {
+        spec_id: specId,
+        slot_index: specBgSelected,
+      });
+      rememberSpecBackgrounds(res.data?.backgrounds || []);
+      renderSpecBackgroundPreview();
+      if (typeof showAdminAlert === 'function') showAdminAlert(res.message || '배경 이미지를 삭제했습니다.', 'success');
+    } catch (err) {
+      if (typeof showAdminAlert === 'function') showAdminAlert(err.message, 'error');
+      renderSpecBackgroundPreview();
+    }
   };
 }
 

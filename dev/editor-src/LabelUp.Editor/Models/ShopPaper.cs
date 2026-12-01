@@ -51,6 +51,9 @@ public sealed class ShopPaperItem
     public string? LabelColor { get; set; }
     public string? CustomPathSvg { get; set; }
 
+    /// <summary>규격 SVG의 편집 칸에 박아 둔 배경. slotIndex는 닫힌 도형 순서.</summary>
+    public List<ShopSpecBackground> Backgrounds { get; set; } = [];
+
     /// <summary>DB에 실제 배치가 들어 있으면 편집기가 추정하지 않고 그대로 쓴다.</summary>
     [JsonIgnore]
     public bool HasLayout => WidthMm > 0 && HeightMm > 0 && ColumnsCount is > 0 && RowsCount is > 0;
@@ -109,4 +112,23 @@ public sealed class ShopPaperItem
             return string.IsNullOrWhiteSpace(SpecName) ? "-" : SpecName!;
         }
     }
+}
+
+/// <summary>상점 규격 API의 칸 배경. url은 편집기가 그대로 받아 그리는 주소.</summary>
+public sealed class ShopSpecBackground
+{
+    public int SlotIndex { get; set; }
+    public string Url { get; set; } = "";
+
+    /// <summary>칸 왼쪽에서의 퍼센트. 0이면 칸 왼쪽에 붙는다.</summary>
+    public float X { get; set; }
+
+    /// <summary>칸 위쪽에서의 퍼센트. 0이면 칸 위에 붙는다.</summary>
+    public float Y { get; set; }
+
+    /// <summary>칸 너비에 대한 퍼센트. 100이면 칸과 같은 너비다.</summary>
+    public float W { get; set; } = 100f;
+
+    /// <summary>칸 높이에 대한 퍼센트. 100이면 칸과 같은 높이다.</summary>
+    public float H { get; set; } = 100f;
 }

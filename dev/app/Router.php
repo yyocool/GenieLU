@@ -428,6 +428,8 @@ final class Router
 
         $router->get('/api/editor/papers', [$editorPaperApi, 'index']);
         $router->options('/api/editor/papers', [$editorPaperApi, 'preflight']);
+        $router->get('/api/editor/asset', [$editorPaperApi, 'asset']);
+        $router->options('/api/editor/asset', [$editorPaperApi, 'preflight']);
         $router->get('/api/editor/workspaces', [$editorWorkspaceApi, 'index']);
         $router->get('/api/editor/workspace', [$editorWorkspaceApi, 'show']);
         $router->post('/api/editor/workspace', [$editorWorkspaceApi, 'save']);
@@ -545,6 +547,9 @@ final class Router
         $router->post('/api/admin/shop/category/delete', [$shopApi, 'deleteCategory']);
         $router->post('/api/admin/shop/spec/save', [$shopApi, 'saveSpec']);
         $router->post('/api/admin/shop/spec/upload-images', [$shopApi, 'uploadSpecImages']);
+        $router->post('/api/admin/shop/spec/background', [$shopApi, 'saveSpecBackground']);
+        $router->post('/api/admin/shop/spec/background/place', [$shopApi, 'placeSpecBackground']);
+        $router->post('/api/admin/shop/spec/background/delete', [$shopApi, 'deleteSpecBackground']);
         $router->post('/api/admin/shop/spec/delete', [$shopApi, 'deleteSpec']);
         $router->post('/api/admin/shop/spec/active', [$shopApi, 'setSpecActive']);
         $router->post('/api/admin/shop/spec/reorder', [$shopApi, 'reorderSpecs']);

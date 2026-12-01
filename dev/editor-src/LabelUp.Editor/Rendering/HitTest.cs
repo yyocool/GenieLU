@@ -11,6 +11,7 @@ public static class HitTest
         for (var i = ordered.Count - 1; i >= 0; i--)
         {
             var o = ordered[i];
+            if (o.IsSpecBackground) continue;
             if (ContainsPoint(o, docX, docY, padMm)) return o;
         }
         return null;

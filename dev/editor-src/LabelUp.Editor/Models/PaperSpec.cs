@@ -6,6 +6,12 @@ using System.Text.Json.Serialization;
 namespace LabelUp.Editor.Models;
 
 /// <summary>
+/// 규격 SVG의 편집 칸 하나에 박아 둔 배경. SlotIndex는 닫힌 도형 순서.
+/// X,Y,W,H는 그 칸 너비·높이에 대한 퍼센트다. 0,0,100,100이면 칸을 가득 채운다.
+/// </summary>
+public sealed record SpecBackground(int SlotIndex, string Url, float X = 0f, float Y = 0f, float W = 100f, float H = 100f);
+
+/// <summary>
 /// 라벨 용지 규격. 애니라벨 용지 헤더(용지번호·용지크기·라벨크기·여백·간격·형상)를 기준으로 한 통일 JSON.
 /// </summary>
 public sealed class PaperSpec
@@ -70,6 +76,14 @@ public sealed class PaperSpec
     /// </summary>
     public List<string>? SheetCutPaths { get; set; }
 
+    /// <summary>
+    /// 규격에 박아 둔 칸 배경. 칸 번호는 SVG에서 편집 칸이 된 닫힌 도형의 순서이고,
+    /// 같은 모양이 격자마다 반복되면 그 순서를 그대로 다시 쓴다. 문서 저장에는 넣지 않는다.
+    /// 실제 그림은 칸 안의 잠긴 이미지로 들어간다.
+    /// </summary>
+    [JsonIgnore]
+    public List<SpecBackground> Backgrounds { get; set; } = [];
+
     [JsonIgnore]
     public int LabelsPerPage => CustomSlots is { Count: > 0 }
         ? CustomSlots.Count
@@ -112,7 +126,10 @@ public sealed class PaperSpec
             CustomSlots = CustomSlots is { Count: > 0 }
                 ? CustomSlots.Select(s => s with { Shape = s.Shape?.Clone() }).ToList()
                 : null,
-            SheetCutPaths = SheetCutPaths is { Count: > 0 } ? [.. SheetCutPaths] : null
+            SheetCutPaths = SheetCutPaths is { Count: > 0 } ? [.. SheetCutPaths] : null,
+            Backgrounds = Backgrounds.Count > 0
+                ? Backgrounds.Select(b => b with { }).ToList()
+                : []
         };
     }
 

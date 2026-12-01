@@ -35,6 +35,7 @@ final class EditorPaperCatalogService
         foreach ($catalog['items'] ?? [] as $item) {
             $thumbnail = trim((string) ($item['thumbnailUrl'] ?? ''));
             $item['thumbnailUrl'] = $thumbnail === '' ? '' : absolute_url($thumbnail);
+            $item['backgrounds'] = self::absoluteBackgrounds($item['backgrounds'] ?? []);
             $items[] = $item;
         }
 
@@ -44,5 +45,29 @@ final class EditorPaperCatalogService
             'total' => count($items),
             'generatedAt' => date('c'),
         ];
+    }
+
+    /**
+     * 칸 배경도 썸네일과 같이 절대 URL로 둔다.
+     * 상대 경로면 로컬 편집기(localhost)가 자기 주소에서 찾아 그림을 못 받는다.
+     *
+     * @param mixed $backgrounds
+     * @return list<array<string, mixed>>
+     */
+    private static function absoluteBackgrounds(mixed $backgrounds): array
+    {
+        if (!is_array($backgrounds)) {
+            return [];
+        }
+        $items = [];
+        foreach ($backgrounds as $bg) {
+            if (!is_array($bg)) {
+                continue;
+            }
+            $url = trim((string) ($bg['url'] ?? ''));
+            $bg['url'] = $url === '' ? '' : absolute_url($url);
+            $items[] = $bg;
+        }
+        return $items;
     }
 }

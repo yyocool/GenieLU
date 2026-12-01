@@ -2,10 +2,9 @@ export class SizeWatcher {
     static observe(element, elementId, callback) {
         if ((!element && !elementId) || !callback)
             return;
+        //console.info(`Adding size watcher observation with callback ${callback._id}...`);
         SizeWatcher.init();
         element = element || document.querySelector('[' + elementId + ']');
-        if (!element)
-            return;
         const watcherElement = element;
         watcherElement.SizeWatcher = {
             callback: callback
@@ -17,15 +16,15 @@ export class SizeWatcher {
     static unobserve(elementId) {
         if (!elementId || !SizeWatcher.observer)
             return;
+        //console.info('Removing size watcher observation...');
         const element = SizeWatcher.elements.get(elementId);
         const removed = SizeWatcher.elements.delete(elementId);
-        if (!element)
-            return;
         SizeWatcher.observer.unobserve(element);
     }
     static init() {
         if (SizeWatcher.observer)
             return;
+        //console.info('Starting size watcher...');
         SizeWatcher.elements = new Map();
         SizeWatcher.observer = new ResizeObserver((entries) => {
             for (let entry of entries) {
@@ -34,8 +33,6 @@ export class SizeWatcher {
         });
     }
     static invoke(element) {
-        if (!element)
-            return;
         const watcherElement = element;
         const instance = watcherElement.SizeWatcher;
         if (!instance || !instance.callback)
@@ -48,3 +45,4 @@ export class SizeWatcher {
         }
     }
 }
+//# sourceMappingURL=SizeWatcher.js.map

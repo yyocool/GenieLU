@@ -17,13 +17,13 @@
   {
     <div class="ed-props__inner">
       <div class="ed-props__body ed-props__layers" data-tut="tab-layers">
-        @if (Session.CurrentCell.Objects.Count == 0)
+        @if (!Session.CurrentCell.Objects.Any(x => !x.IsSpecBackground))
         {
           <div class="ed-props__empty">레이어가 없습니다.</div>
         }
         else
         {
-          @foreach (var obj in Session.CurrentCell.Objects.OrderByDescending(x => x.ZIndex).ThenByDescending(x => Session.CurrentCell.Objects.IndexOf(x)))
+          @foreach (var obj in Session.CurrentCell.Objects.Where(x => !x.IsSpecBackground).OrderByDescending(x => x.ZIndex).ThenByDescending(x => Session.CurrentCell.Objects.IndexOf(x)))
           {
             <button type="button"
                     class="ed-layer-item @(Session.SelectedIds.Contains(obj.Id) ? "is-active" : null)"
